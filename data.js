@@ -4,6 +4,7 @@ const symbols = ['bridge', 'camera', 'star', 'pin', 'heart', 'flag', 'folder', '
 const uid = () => crypto.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2);
 const clean = (x) => String(x ?? '').trim();
 const unique = (arr) => [...new Set(arr)];
+const plannedList = (name) => /хочу посетить|в планах|планы|wishlist|want to visit/i.test(name || '');
 const demoData = () => ({
   lists: ['Обследованные мосты', 'Путешествия', 'Хочу посетить'].map((name, i) => ({
     id: 's' + i,
@@ -31,8 +32,21 @@ const demoData = () => ({
     ['Музей Арктики и Антарктики', 59.9275, 30.3532, 2, 'Музеи', ''],
     ['Финляндский вокзал', 59.9558, 30.3566, 1, 'Петербург', '2022'],
     ['Тучков мост', 59.9504, 30.2855, 0, 'Малая Нева', '2022'],
+    ['Эйфелева башня', 48.8584, 2.2945, 1, 'Франция', '2023'],
+    ['Колизей', 41.8902, 12.4922, 1, 'Италия', '2024'],
+    ['Понте Веккьо', 43.768, 11.2531, 1, 'Италия', '2024'],
+    ['Вайтань', 31.2397, 121.4901, 1, 'Китай', '2025'],
+    ['Храм Неба', 39.8822, 116.4066, 1, 'Китай', '2025'],
+    ['Дворец Кёнбоккун', 37.5796, 126.977, 1, 'Корея', '2025'],
+    ['Станция Токио', 35.6812, 139.7671, 1, 'Япония', '2026'],
+    ['Центральный парк', 40.7812, -73.9665, 1, 'США', '2022'],
+    ['Оперный театр Сиднея', -33.8568, 151.2153, 1, 'Австралия', '2022'],
+    ['Площадь Мая', -34.6084, -58.3721, 1, 'Аргентина', '2023'],
+    ['Площадь Тахрир', 30.0444, 31.2357, 1, 'Египет', '2024'],
+    ['Царицыно', 55.6158, 37.6821, 1, 'Москва', '2026'],
   ].map(([name, lat, lng, i, group, date], n) => ({
     id: 'p' + n,
+    visit: i === 2 ? 'Нет' : 'Да',
     name,
     lat,
     lng,
@@ -84,10 +98,15 @@ function validate(o) {
     group: clean(o.group),
     url,
     note: clean(o.note),
+    visit:
+      /^(нет|0|false|no|план|планы|planned)$/i.test(clean(o.visit)) ||
+      (!clean(o.visit) && plannedList(o.list))
+        ? 'Нет'
+        : 'Да',
   };
 }
-const fields = ['name', 'lat', 'lng', 'list', 'group', 'date', 'url', 'note'];
-const labels = ['Название', 'Широта', 'Долгота', 'Список', 'Группа', 'Дата', 'Ссылка', 'Заметка'];
+const fields = ['name', 'lat', 'lng', 'list', 'group', 'date', 'url', 'note', 'visit'];
+const labels = ['Название', 'Широта', 'Долгота', 'Список', 'Группа', 'Дата', 'Ссылка', 'Заметка', 'Посещено'];
 const aliases = [
   ['name', 'title', 'место', 'объект'],
   ['lat', 'latitude'],
@@ -97,6 +116,7 @@ const aliases = [
   ['год', 'год или дата', 'year', 'date'],
   ['link', 'url'],
   ['note', 'description', 'заметки', 'описание', 'комментарий'],
+  ['visit', 'visited', 'был'],
 ];
 function csvRows(text) {
   text = text
@@ -196,7 +216,7 @@ function stage(input, db, defaultList, opening = false) {
   for (const l of input.lists || []) if (clean(l.name)) addList(clean(l.name), l);
   input.rows.forEach((r, i) => {
     try {
-      const p = validate(r);
+      const p = validate({ ...r, list: clean(r.list) || defaultList });
       p.list = addList(clean(r.list) || defaultList).id;
       const key = signature(p);
       if (!opening && seen.has(key)) {
@@ -217,7 +237,7 @@ function makeExport(kind, points, lists) {
   if (kind === 'xlsx') {
     const book = XLSX.utils.book_new(),
       sheet = XLSX.utils.aoa_to_sheet([labels, ...data]);
-    sheet['!cols'] = [34, 15, 15, 28, 22, 14, 40, 45].map((wch) => ({ wch }));
+    sheet['!cols'] = [34, 15, 15, 28, 22, 14, 40, 45, 14].map((wch) => ({ wch }));
     XLSX.utils.book_append_sheet(book, sheet, 'Метки');
     return XLSX.write(book, { bookType: 'xlsx', type: 'array' });
   }
@@ -226,10 +246,10 @@ function makeExport(kind, points, lists) {
     return JSON.stringify(
       {
         type: 'FeatureCollection',
-        features: points.map(({ lat, lng, name, group, date, url, note, list }) => ({
+        features: points.map(({ lat, lng, name, group, date, url, note, visit, list }) => ({
           type: 'Feature',
           geometry: { type: 'Point', coordinates: [lng, lat] },
-          properties: { name, group, date, url, note, list: names.get(list) },
+          properties: { name, group, date, url, note, visit, list: names.get(list) },
         })),
       },
       null,

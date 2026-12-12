@@ -3,6 +3,7 @@ const $ = (s) => document.querySelector(s),
   all = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[<>"'&]/g, (c) => '&#' + c.charCodeAt(0) + ';');
 const paths = {
+  globe: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2c-6 5-6 15 0 20 6-5 6-15 0-20Z',
   disk: 'M4 3h13l4 4v14H3V3zM7 3v6h9V3M7 21v-8h10v8',
   git: 'M6 3a3 3 0 1 1 0 6 3 3 0 0 1 0-6M6 9v6M6 15a3 3 0 1 1 0 6 3 3 0 0 1 0-6M18 3a3 3 0 1 1 0 6 3 3 0 0 1 0-6M18 9q0 9-9 9',
   menu: 'M3 5h18M3 12h18M3 19h18',
@@ -225,9 +226,11 @@ $('#hide').onclick = $('#shade').onclick = () => drawer(false);
 function switchView(next) {
   view = next;
   $('#mapView').hidden = next !== 'map';
-  $('#other').hidden = next === 'map';
+  $('#other').hidden = next === 'map' || next === 'travel';
+  $('#travel').hidden = next !== 'travel';
   all('[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   if (view === 'map') map.invalidateSize();
+  else if (next === 'travel') travel.render();
   else renderOther();
 }
 all('[data-view]').forEach(
@@ -315,7 +318,8 @@ function refresh(reset = false) {
   $('#pointsTitle').innerHTML = 'Метки <b>' + shown.length + '</b>';
   $('#points').innerHTML = shown.length ? shown.map(entry).join('') : empty();
   paint();
-  if (view !== 'map') renderOther();
+  if (view === 'travel') travel.render();
+  else if (view !== 'map') renderOther();
 }
 $('#query').oninput =
   $('#group').onchange =
@@ -478,6 +482,13 @@ function editor(p) {
  <datalist id="groups">${unique(db.points.map((a) => a.group).filter(Boolean))
    .map((g) => `<option value="${esc(g)}"></option>`)
    .join('')}</datalist>
+ <label>В «Где были»<select name="visit">${options(
+   [
+     ['Да', 'Был здесь'],
+     ['Нет', 'Не учитывать · планы или другие метки'],
+   ],
+   p.visit || (plannedList(listOf(p.list)?.name) ? 'Нет' : 'Да'),
+ )}</select></label>
  <label>Ссылка<input name="url" type="url" placeholder="https://" value="${esc(p.url)}"></label>
  <label>Заметка<textarea name="note" rows="2">${esc(p.note)}</textarea></label>`,
     (o) => {
@@ -499,6 +510,12 @@ function editor(p) {
     'Сохранить',
     p.id ? delButton : '',
   );
+  const statusField = $('[name=visit]');
+  let picked = !!p.id || !!p.visit;
+  statusField.onchange = () => (picked = true);
+  $('[name=list]').onchange = (e) => {
+    if (!picked) statusField.value = plannedList(listOf(e.target.value)?.name) ? 'Нет' : 'Да';
+  };
   $('#choose').onclick = () =>
     startPick({ ...Object.fromEntries(new FormData(modal.querySelector('form'))), id: p.id });
   if (p.id)
@@ -665,7 +682,7 @@ $('#import').onclick = () => {
     `<p class="muted">Новые метки добавятся к текущей карте. Для замены выбери «Файл → Открыть файл». Для Excel читается первый лист.</p>
  <input id="file" type="file" accept=".xlsx,.xls,.txt,.csv,.tsv,.geojson,.json" aria-label="Файл">
  <label>Вставить текст<textarea rows="3" id="paste" placeholder="Дворцовый мост;59.9407;30.3086"></textarea></label>
- <small>Порядок без заголовков — название, широта, долгота, список, группа, дата, ссылка, заметка. Разделитель — точка с запятой, табуляция или запятая.</small>
+ <small>Порядок без заголовков — название, широта, долгота, список, группа, дата, ссылка, заметка, посещено (Да/Нет). Разделитель — точка с запятой, табуляция или запятая.</small>
  <button type="button" class="plain link" id="sample">${icon('down')}Шаблон Excel</button>
  <label>Если список не указан<select id="target">${options(
    db.lists.map((l) => [l.name, l.name]),

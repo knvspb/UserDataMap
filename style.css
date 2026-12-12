@@ -1083,3 +1083,317 @@ hr {
     gap: 0;
   }
 }
+#travel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  overflow: auto;
+}
+.travelHead,
+.travelActions,
+.levels,
+#tripKey,
+#tripKey span,
+#tripItems,
+#tripNote {
+  display: flex;
+  align-items: center;
+}
+.travelHead {
+  justify-content: space-between;
+  padding: 18px 24px 12px;
+  gap: 12px;
+}
+.travelHead h2 {
+  font-size: 23px;
+  margin-bottom: 3px;
+}
+.travelActions {
+  gap: 9px;
+}
+#tripImage {
+  color: var(--blue);
+}
+.levels {
+  gap: 6px;
+  margin: 0 24px 15px;
+}
+.levels button {
+  border: none;
+  background: #f3f6fa;
+  font-weight: 550;
+  padding: 0 17px;
+}
+.levels button.active {
+  background: #145a70;
+  color: white;
+}
+.levels b {
+  font-weight: 600;
+  opacity: 0.85;
+}
+.tripBody {
+  position: relative;
+  min-height: 290px;
+  flex: 1;
+  background: #f1f7fb;
+  isolation: isolate;
+}
+#world {
+  position: absolute;
+  inset: 0;
+  background: #f1f7fb;
+  font:
+    14px Plex,
+    sans-serif;
+}
+.tripCanvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+.travelZoom {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+  z-index: 1010;
+}
+.travelZoom button {
+  width: 37px;
+  padding: 4px;
+}
+#tripMsg {
+  position: absolute;
+  top: 48%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: white;
+  box-shadow: var(--shadow);
+  border-radius: 11px;
+  padding: 12px 17px;
+  max-width: 90%;
+  z-index: 1010;
+}
+.source {
+  position: absolute;
+  bottom: 5px;
+  right: 10px;
+  font-size: 11px;
+  color: #577188;
+  z-index: 900;
+}
+#tripKey {
+  padding: 9px 23px;
+  gap: 22px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--sub);
+}
+#tripKey span {
+  gap: 7px;
+}
+#tripKey i,
+#tripItems i {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  background: #73cbd3;
+  flex: none;
+}
+#tripKey span:nth-child(2) i {
+  background: #1299a1;
+}
+#tripKey span:nth-child(3) i {
+  background: #086779;
+}
+#tripKey button {
+  margin-left: auto;
+}
+#tripBottom {
+  padding: 10px 24px 15px;
+}
+#tripBottom .line {
+  margin: 0 0 9px;
+  min-height: 30px;
+}
+#tripBottom h3 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+#tripItems {
+  gap: 8px;
+  flex-wrap: wrap;
+  max-height: 92px;
+  overflow: auto;
+}
+#tripItems button {
+  font-size: 13px;
+  max-width: 100%;
+  padding: 0 10px;
+  min-height: 34px;
+}
+#tripItems span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#tripItems b {
+  color: var(--sub);
+  font-weight: 500;
+}
+#tripNote {
+  font-size: 12px;
+  color: var(--sub);
+  gap: 10px;
+  flex-wrap: wrap;
+}
+#tripNote:not(:empty) {
+  margin-top: 7px;
+}
+#tripNote button {
+  padding: 0;
+  min-height: 22px;
+}
+#modal:has(#poster) {
+  width: min(720px, 94vw);
+}
+#poster {
+  display: block;
+  width: 100%;
+  border-radius: 9px;
+}
+#cityOptions button {
+  width: 100%;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+}
+#cityOptions small {
+  margin-left: auto;
+}
+@media (max-width: 1360px) {
+  nav {
+    gap: 8px;
+  }
+  #git span,
+  #add span {
+    display: none;
+  }
+  .brand {
+    width: auto;
+    margin-right: auto;
+  }
+}
+@media (max-width: 1130px) {
+  #write span,
+  #files span {
+    display: none;
+  }
+  header {
+    gap: 10px;
+  }
+  .actions {
+    gap: 5px;
+  }
+}
+@media (min-width: 841px) and (max-width: 975px) {
+  nav button {
+    font-size: 14px;
+    padding: 0 4px;
+  }
+  nav button svg {
+    display: none;
+  }
+}
+@media (max-width: 620px) {
+  nav button {
+    flex-direction: column;
+    font-size: 11.5px;
+    gap: 2px;
+  }
+  .travelHead {
+    padding: 12px 13px 10px;
+    gap: 4px;
+  }
+  .travelHead h2 {
+    font-size: 18px;
+  }
+  .travelHead small {
+    font-size: 11px;
+  }
+  .travelActions {
+    gap: 5px;
+  }
+  .travelActions button {
+    font-size: 12px;
+    min-height: 35px;
+    padding: 0 8px;
+    gap: 3px;
+  }
+  #tripFind {
+    font-size: 0;
+    gap: 0;
+  }
+  .levels {
+    margin: 0 12px 10px;
+    gap: 4px;
+  }
+  .levels button {
+    padding: 0 5px;
+    font-size: 12px;
+    flex: 1;
+    min-height: 35px;
+    gap: 6px;
+  }
+  .tripBody {
+    min-height: 240px;
+  }
+  #tripKey {
+    gap: 12px;
+    padding: 5px 12px;
+    font-size: 12px;
+  }
+  #tripKey span {
+    gap: 4px;
+  }
+  #tripBottom {
+    padding: 6px 12px 10px;
+  }
+  #tripBottom h3 {
+    font-size: 14px;
+  }
+  #tripBottom .line {
+    margin-bottom: 5px;
+  }
+  #tripBottom .line button {
+    font-size: 12px;
+    padding: 0;
+  }
+  #tripItems {
+    max-height: 82px;
+  }
+  #tripNote {
+    gap: 3px;
+  }
+  .travelZoom {
+    top: 8px;
+    right: 8px;
+    display: flex;
+  }
+  .travelZoom button {
+    min-height: 32px;
+    width: 32px;
+  }
+}
+
+#showPlaces {
+  margin-top: 14px;
+  font-size: 14px;
+}
+#showPlaces input {
+  margin-top: 0;
+}

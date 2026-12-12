@@ -56,7 +56,7 @@ function fileCSV({ points, lists }) {
     return [...fields.map((k) => (k === 'list' ? l.name : p[k])), 'Метка', l.color, l.icon, i];
   });
   lists.forEach((l, i) => {
-    if (!used.has(l.id)) data.push(['', '', '', l.name, '', '', '', '', 'Список', l.color, l.icon, i]);
+    if (!used.has(l.id)) data.push(['', '', '', l.name, '', '', '', '', '', 'Список', l.color, l.icon, i]);
   });
   const cell = (v) =>
     typeof v === 'number' ? v : '"' + v.replace(/^[=+@'-]/, "'$&").replace(/"/g, '""') + '"';
@@ -66,6 +66,10 @@ function fileCSV({ points, lists }) {
 }
 function decodeTable(text) {
   const cells = csvRows(text);
+  const old = labels.slice(0, -1);
+  if ([...old, ...styleColumns].every((label, i) => cells[0]?.[i] === label)) {
+    cells.forEach((row, i) => row.splice(8, 0, i ? '' : 'Посещено'));
+  }
   if (![...labels, ...styleColumns].every((label, i) => cells[0]?.[i] === label))
     return { rows: records(cells) };
   const lists = new Map(),
@@ -75,8 +79,8 @@ function decodeTable(text) {
     const values = row.map((v) => v.replace(/^'(?=[=+@'-])/, ''));
     const name = clean(values[3]);
     if (name && !lists.has(name))
-      lists.set(name, { name, color: values[9], icon: values[10], order: +values[11] });
-    if (values[8] === 'Список' && name && !values[0] && !values[1] && !values[2]) continue;
+      lists.set(name, { name, color: values[10], icon: values[11], order: +values[12] });
+    if (values[9] === 'Список' && name && !values[0] && !values[1] && !values[2]) continue;
     rows.push({ ...Object.fromEntries(fields.map((k, j) => [k, values[j]])), line: i + 1 });
   }
   return { rows, lists: [...lists.values()].sort((a, b) => a.order - b.order) };

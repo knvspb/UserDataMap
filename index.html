@@ -16,6 +16,7 @@
     <script defer src="app.js"></script>
     <script defer src="files.js"></script>
     <script defer src="github.js"></script>
+    <script defer src="travel.js"></script>
   </head>
   <body>
     <header>
@@ -25,6 +26,7 @@
       </div>
       <nav>
         <button data-view="map" data-i="map" class="active">Карта</button
+        ><button data-view="travel" data-i="globe">Где были</button
         ><button data-view="table" data-i="table">Таблица</button
         ><button data-view="stats" data-i="chart">Статистика</button>
       </nav>
@@ -110,6 +112,49 @@
           <span>Укажи точку на карте</span><button class="plain link" id="cancelPick">Отмена</button>
         </div>
         <div class="float" id="offline" hidden>Не удалось загрузить карту. Проверь подключение к сети.</div>
+      </div>
+      <div id="travel" hidden>
+        <div class="travelHead">
+          <div>
+            <h2>География поездок</h2>
+            <small id="tripSummary" aria-live="polite">Загрузка границ…</small>
+          </div>
+          <div class="travelActions">
+            <button id="tripFind" data-i="search" title="Найти город">Найти город</button
+            ><button id="tripImage" data-i="down" title="Сохранить карту в JPG">JPG</button>
+          </div>
+        </div>
+        <div class="levels">
+          <button data-level="countries" class="active">Страны <b>…</b></button>
+          <button data-level="regions">Регионы <b>…</b></button>
+          <button data-level="cities">Города <b>…</b></button>
+        </div>
+        <div class="tripBody">
+          <div id="world" aria-label="Карта посещённых территорий"></div>
+          <div class="float travelZoom">
+            <button id="worldReset" data-i="globe" title="Весь мир"></button
+            ><button id="zoomIn" data-i="plus" title="Приблизить"></button
+            ><button id="zoomOut" data-i="minus" title="Отдалить"></button>
+          </div>
+          <div id="tripMsg" hidden></div>
+          <a class="source" href="https://www.naturalearthdata.com/" target="_blank" rel="noopener"
+            >Natural Earth</a
+          >
+        </div>
+        <div id="tripKey">
+          <span><i></i>1</span><span><i></i>2–4</span><span><i></i>5+ меток</span
+          ><button id="tripDetails" class="plain link">Как считаем</button>
+        </div>
+        <div id="tripBottom">
+          <div class="line">
+            <h3 id="tripTitle">Посещённые страны</h3>
+            <button class="plain link" id="tripBack" hidden>Все</button
+            ><button class="plain link" id="loadCities" hidden>Границы GeoJSON</button>
+          </div>
+          <div id="tripItems"></div>
+          <div id="tripNote"></div>
+        </div>
+        <input type="file" id="shapeFile" accept=".json,.geojson" hidden />
       </div>
       <div id="other" hidden></div>
     </main>
