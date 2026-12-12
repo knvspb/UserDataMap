@@ -367,6 +367,12 @@ textarea {
   border-bottom: 1px solid #edf0f5;
   min-height: 64px;
 }
+#points.windowed {
+  overflow-anchor: none;
+}
+#points.windowed .entry {
+  height: 68px;
+}
 .entry > span:nth-child(2) {
   min-width: 0;
   flex: 1;

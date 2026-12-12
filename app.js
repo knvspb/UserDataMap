@@ -154,12 +154,7 @@ function focusPoint(p, center = true) {
   map.closePopup();
   if (center) map.setView(coords(p), Math.max(map.getZoom(), 14), { animate: false });
 
-  const item = $('#points [data-point="' + p.id + '"]');
-  item?.classList.add('current');
-  item?.scrollIntoView({ block: 'nearest' });
-  map.once('popupclose', () => {
-    item?.classList.remove('current');
-  });
+  revealPoint(p);
   L.popup({
     offset: [0, mode === 'heat' ? 0 : -38],
     autoPanPaddingTopLeft: [12, 77],
@@ -169,14 +164,162 @@ function focusPoint(p, center = true) {
     .setContent(card(p))
     .openOn(map);
 }
+// Leaflet moves the padded canvas with the map. Only renew the buffer when
+// the viewport approaches its edge. Filters and movement share one frame.
+const projected = new WeakMap();
+const heatPad = 96;
+const HeatOverlay = L.Layer.extend({
+  getEvents() {
+    return {
+      move: this._move,
+      moveend: this.schedule,
+      resize: this.schedule,
+      zoomanim: this._zoom,
+      zoom: this._pinch,
+    };
+  },
+  onAdd() {
+    this.canvas = L.DomUtil.create(
+      'canvas',
+      'leaflet-heatmap-layer leaflet-layer leaflet-zoom-animated',
+      this.getPane(),
+    );
+    this.canvas.style.pointerEvents = 'none';
+    this.canvas.getContext('2d', { willReadFrequently: true });
+    this.schedule();
+  },
+  onRemove() {
+    cancelAnimationFrame(this.frame);
+    this.frame = null;
+    this.origin = null;
+    this.canvas.remove();
+  },
+  setPoints(points) {
+    this.points = points;
+    this.referenceZoom = map.getZoom();
+    this.schedule();
+    return this;
+  },
+  schedule() {
+    if (!this._map || this.frame != null || view !== 'map') return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = null;
+      if (this._map && view === 'map' && !map._animatingZoom) this._redraw();
+    });
+  },
+  _move() {
+    if (!this.origin || map.getZoom() !== this.zoom) return;
+    const pos = map.getPixelBounds().min;
+    if (Math.max(Math.abs(pos.x - this.origin.x), Math.abs(pos.y - this.origin.y)) >= heatPad / 2)
+      this.schedule();
+  },
+  _pinch() {
+    if (!map._animatingZoom) this._zoom({ center: map.getCenter(), zoom: map.getZoom() });
+  },
+  _zoom(e) {
+    if (!this.origin) return;
+    const scale = map.getZoomScale(e.zoom, this.zoom);
+    const offset = this.origin
+      .subtract([heatPad, heatPad])
+      .multiplyBy(scale)
+      .subtract(map._getNewPixelOrigin(e.center, e.zoom));
+    L.DomUtil.setTransform(this.canvas, offset, scale);
+  },
+  _redraw() {
+    const { x: w, y: h } = map.getSize();
+    if (!w || !h) return;
+    const zoom = map.getZoom(),
+      origin = map.getPixelBounds().min;
+    const width = Math.ceil(w / 2) + heatPad,
+      height = Math.ceil(h / 2) + heatPad;
+    const canvas = this.canvas;
+    // The soft kernel is rendered at half resolution, retaining its CSS radius.
+    if (!this.heat || canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      canvas.style.width = width * 2 + 'px';
+      canvas.style.height = height * 2 + 'px';
+      this.heat = window.simpleheat(canvas).radius(19, 14);
+    }
+    this.origin = origin;
+    this.zoom = zoom;
+    L.DomUtil.setPosition(canvas, map.containerPointToLayerPoint([-heatPad, -heatPad]));
+    const scale = map.getZoomScale(zoom, 0),
+      weight = 2 ** -Math.max(0, Math.min(this.referenceZoom - zoom, 12));
+    const buckets = new Map();
+    const left = origin.x - heatPad,
+      top = origin.y - heatPad;
+    // Keep aggregation anchored to world pixels while panning.
+    for (const p of this.points) {
+      let pt = projected.get(p);
+      if (!pt) {
+        pt = map.project(p, 0);
+        projected.set(p, pt);
+      }
+      const x = pt.x * scale,
+        y = pt.y * scale;
+      if (x < left - 66 || y < top - 66 || x > left + 2 * width + 66 || y > top + 2 * height + 66) continue;
+      const key = Math.floor(x / 33) + Math.floor(y / 33) * 10000000;
+      let cell = buckets.get(key);
+      if (!cell) {
+        cell = [0, 0, 0];
+        buckets.set(key, cell);
+      }
+      cell[0] += x - left;
+      cell[1] += y - top;
+      cell[2]++;
+    }
+    const pixels = [];
+    for (const [x, y, count] of buckets.values()) {
+      pixels.push([Math.round(x / count / 2), Math.round(y / count / 2), Math.min(1, count * weight)]);
+    }
+    this.heat.data(pixels);
+    this._drawPixels(pixels, width, height);
+  },
+  // Reuse the bundled simpleheat kernel and colour scale. For a sparse
+  // selection read back only the rectangle touched by nontransparent pixels.
+  _drawPixels(pixels, width, height) {
+    const heat = this.heat,
+      ctx = this.canvas.getContext('2d');
+    ctx.clearRect(0, 0, width, height);
+    if (!pixels.length) return;
+    const r = heat._r;
+    let x0 = width,
+      y0 = height,
+      x1 = 0,
+      y1 = 0;
+    for (const [x, y, value] of pixels) {
+      ctx.globalAlpha = Math.max(0.55, value);
+      ctx.drawImage(heat._circle, x - r, y - r);
+      x0 = Math.min(x0, x - r);
+      y0 = Math.min(y0, y - r);
+      x1 = Math.max(x1, x + r);
+      y1 = Math.max(y1, y + r);
+    }
+    x0 = Math.max(0, x0);
+    y0 = Math.max(0, y0);
+    x1 = Math.min(width, x1);
+    y1 = Math.min(height, y1);
+    if (x1 <= x0 || y1 <= y0) return;
+    if (!heat._grad) heat.gradient(heat.defaultGradient);
+    const image = ctx.getImageData(x0, y0, x1 - x0, y1 - y0);
+    heat._colorize(image.data, heat._grad);
+    ctx.putImageData(image, x0, y0);
+  },
+});
+let mapDirty = false;
+
 function paint() {
   map.closePopup();
+  mapDirty = view !== 'map';
+  if (mapDirty) return;
+  if (mode === 'heat' && layer instanceof HeatOverlay) {
+    layer.setPoints(shown);
+    return;
+  }
   layer?.remove();
   if (mode === 'heat') {
-    layer = L.heatLayer(
-      shown.map((p) => [p.lat, p.lng, 1]),
-      { radius: 38, blur: 28, maxZoom: map.getZoom(), minOpacity: 0.55 },
-    ).addTo(map);
+    layer = new HeatOverlay().setPoints(shown).addTo(map);
     return;
   }
   layer =
@@ -229,8 +372,11 @@ function switchView(next) {
   $('#other').hidden = next === 'map' || next === 'travel';
   $('#travel').hidden = next !== 'travel';
   all('[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
-  if (view === 'map') map.invalidateSize();
-  else if (next === 'travel') travel.render();
+  if (view === 'map') {
+    map.invalidateSize();
+    if (mapDirty) paint();
+    else if (layer instanceof HeatOverlay) layer.schedule();
+  } else if (next === 'travel') travel.render();
   else renderOther();
 }
 all('[data-view]').forEach(
@@ -268,6 +414,8 @@ function filterOptions(id, values, label) {
 }
 function renderLists() {
   const total = db.points.length;
+  const sizes = new Map();
+  for (const p of db.points) sizes.set(p.list, (sizes.get(p.list) || 0) + 1);
   $('#lists').innerHTML =
     `<div class="list ${hidden.size ? '' : 'on'}"><button class="listName all" data-list="all">${icon('layers')}<span>Все метки</span><b>${total}</b></button></div>` +
     db.lists
@@ -275,7 +423,7 @@ function renderLists() {
         (
           l,
         ) => `<div class="list ${hidden.has(l.id) ? 'off' : hidden.size === db.lists.length - 1 && hidden.size ? 'on' : ''}">
- <button class="listName" data-list="${l.id}" title="Показать только этот список"><i style="color:${l.color}">${icon(l.icon)}</i><span>${esc(l.name)}</span><b>${db.points.filter((p) => p.list === l.id).length}</b></button>
+ <button class="listName" data-list="${l.id}" title="Показать только этот список"><i style="color:${l.color}">${icon(l.icon)}</i><span>${esc(l.name)}</span><b>${sizes.get(l.id) || 0}</b></button>
  <button class="plain" data-eye="${l.id}" title="${hidden.has(l.id) ? 'Показать' : 'Скрыть'} список">${icon(hidden.has(l.id) ? 'off' : 'eye')}</button>
  <button class="plain" data-settings="${l.id}" title="Изменить список">${icon('dots')}</button></div>`,
       )
@@ -286,22 +434,73 @@ const entry = (p) =>
   `<button class="entry" data-point="${p.id}">${badge(listOf(p.list))}<span><b>${esc(p.name)}</b><small>${esc([p.group || listOf(p.list).name, showDate(p.date)].filter(Boolean).join(' · '))}</small></span>${icon('right')}</button>`;
 const empty = () =>
   `<div class="empty">${db.points.length ? 'Нет подходящих меток<button data-clear>Сбросить фильтры</button>' : 'Пока нет меток<button data-create>Добавить метку</button>'}</div>`;
+// Keep the full filtered dataset for the map and exports. Only mount rows
+// within a few screens of the scroll position for large datasets.
+const pointList = $('#points'),
+  rowHeight = 68;
+let firstRow = -1,
+  lastRow = -1,
+  highlightId = null,
+  filterData;
+function renderPointList() {
+  const large = shown.length > 150;
+  const start = large ? Math.max(0, Math.floor(pointList.scrollTop / rowHeight / 8) * 8 - 12) : 0;
+  const end = large
+    ? Math.min(shown.length, start + Math.ceil(pointList.clientHeight / rowHeight) + 25)
+    : shown.length;
+  if (start === firstRow && end === lastRow) return;
+  const focused = pointList.contains(document.activeElement) ? document.activeElement.dataset.point : null;
+  firstRow = start;
+  lastRow = end;
+  pointList.classList.toggle('windowed', large);
+  const spacer = (count) =>
+    count ? '<div aria-hidden="true" style="height:' + count * rowHeight + 'px"></div>' : '';
+  pointList.innerHTML = shown.length
+    ? spacer(start) + shown.slice(start, end).map(entry).join('') + spacer(shown.length - end)
+    : empty();
+  if (highlightId) pointList.querySelector('[data-point="' + highlightId + '"]')?.classList.add('current');
+  if (focused) pointList.querySelector('[data-point="' + focused + '"]')?.focus({ preventScroll: true });
+}
+pointList.addEventListener('scroll', renderPointList);
+new ResizeObserver(renderPointList).observe(pointList);
+function revealPoint(p) {
+  if (shown.length > 150) {
+    const idx = shown.indexOf(p);
+    if (idx < 0) return;
+    const top = idx * rowHeight;
+    if (top < pointList.scrollTop || top + rowHeight > pointList.scrollTop + pointList.clientHeight) {
+      pointList.scrollTop = Math.max(0, top - pointList.clientHeight / 2);
+      renderPointList();
+    }
+  }
+  const item = pointList.querySelector('[data-point="' + p.id + '"]');
+  item?.classList.add('current');
+  item?.scrollIntoView({ block: 'nearest' });
+  highlightId = p.id;
+  map.once('popupclose', () => {
+    highlightId = null;
+    pointList.querySelector('.current')?.classList.remove('current');
+  });
+}
 function refresh(reset = false) {
   if (reset) {
     hidden.clear();
     $('#query').value = $('#group').value = $('#year').value = '';
   }
   renderLists();
-  filterOptions(
-    '#group',
-    db.points.map((p) => p.group),
-    'Все группы',
-  );
-  filterOptions(
-    '#year',
-    db.points.map((p) => p.date.slice(0, 4)),
-    'Все годы',
-  );
+  if (filterData !== db) {
+    filterData = db;
+    filterOptions(
+      '#group',
+      db.points.map((p) => p.group),
+      'Все группы',
+    );
+    filterOptions(
+      '#year',
+      db.points.map((p) => p.date.slice(0, 4)),
+      'Все годы',
+    );
+  }
   const g = $('#group').value,
     y = $('#year').value,
     q = clean($('#query').value).toLowerCase();
@@ -316,7 +515,10 @@ function refresh(reset = false) {
   if (sort === 'date') shown.sort((a, b) => b.date.localeCompare(a.date));
   $('#reset').hidden = !(g || y || q || hidden.size);
   $('#pointsTitle').innerHTML = 'Метки <b>' + shown.length + '</b>';
-  $('#points').innerHTML = shown.length ? shown.map(entry).join('') : empty();
+  firstRow = -1;
+  if (reset || pointList.scrollTop > Math.max(0, shown.length * rowHeight - pointList.clientHeight))
+    pointList.scrollTop = 0;
+  renderPointList();
   paint();
   if (view === 'travel') travel.render();
   else if (view !== 'map') renderOther();
@@ -325,8 +527,8 @@ $('#query').oninput =
   $('#group').onchange =
   $('#year').onchange =
     () => {
+      pointList.scrollTop = 0;
       refresh();
-      $('#points').scrollTop = 0;
     };
 $('#reset').onclick = () => refresh(true);
 $('#sort').onclick = () =>
