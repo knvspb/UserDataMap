@@ -128,9 +128,25 @@
           <button data-level="countries" class="active">Страны <b>…</b></button>
           <button data-level="regions">Регионы <b>…</b></button>
           <button data-level="cities">Города <b>…</b></button>
+          <button data-level="hex" title="Шестиугольники">
+            <span class="hexLong">Шестиугольники</span><span class="hexShort">Соты</span><b>…</b>
+          </button>
         </div>
         <div class="tripBody">
           <div id="world" aria-label="Карта посещённых территорий"></div>
+          <div id="hexTools" hidden>
+            <select id="hexStep" aria-label="Ширина шестиугольника" title="Ширина ячейки в градусах">
+              <option value="12">12° · Материк</option>
+              <option value="6" selected>6° · Мир</option>
+              <option value="3">3° · Страна</option>
+              <option value="1">1° · Регион</option>
+              <option value="0.25">0,25° · Округ</option>
+              <option value="0.05">0,05° · Город</option>
+              <option value="0.01">0,01° · Район</option>
+              <option value="0.002">0,002° · Квартал</option>
+            </select>
+            <label class="check"><input type="checkbox" id="hexMesh" checked />Сетка</label>
+          </div>
           <div class="float travelZoom">
             <button id="worldReset" data-i="globe" title="Весь мир"></button
             ><button id="zoomIn" data-i="plus" title="Приблизить"></button

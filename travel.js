@@ -1,8 +1,8 @@
 'use strict';
 // The atlas is fetched once. Point coordinates, search and geometry tests stay local.
 const travel = (() => {
-  const keys = ['countries', 'regions', 'cities'],
-    titles = ['Посещённые страны', 'Посещённые регионы', 'Городские территории'];
+  const keys = ['countries', 'regions', 'cities', 'hex'],
+    titles = ['Посещённые страны', 'Посещённые регионы', 'Городские территории', 'Посещённые ячейки'];
   const colors = ['#73cbd3', '#1299a1', '#086779'],
     ink = (n) => colors[n >= 5 ? 2 : n >= 2 ? 1 : 0];
   let level = 'countries',
@@ -135,6 +135,98 @@ const travel = (() => {
     results.set(p, value);
     return value;
   }
+  // Pointy-top hexagons in the map's equirectangular projection. Longitude wraps every 360°.
+  let step = Number($('#hexStep').value);
+  const cells = new Map();
+  const spacing = () => (step * Math.sqrt(3)) / 2;
+  const stepText = () => step.toLocaleString('ru-RU', { maximumFractionDigits: 4 }) + '°';
+  function hexAt(x, y, point) {
+    const row = Math.floor(y / spacing());
+    let best = Infinity,
+      cx,
+      cy,
+      id;
+    // In each of the two nearest rows only the closest centre can win.
+    for (let j = row; j <= row + 1; j++) {
+      const offset = (j & 1) / 2;
+      const i = Math.round(x / step - offset);
+      const u = (i + offset) * step,
+        v = j * spacing();
+      const d = (u - x) ** 2 + (v - y) ** 2;
+      if (d < best) {
+        best = d;
+        const cols = Math.round(360 / step);
+        const col = ((((i + cols / 2) % cols) + cols) % cols) - cols / 2;
+        id = col + ',' + j;
+        cx = (col + offset) * step;
+        cy = v;
+      }
+    }
+    if (!cells.has(id) && point) cells.set(id, { cx, cy, id });
+    return cells.get(id);
+  }
+  function hexLayer(ctx, project, scale, bounds, areas, palette, border, mesh, interactive) {
+    const { west, east, north, south } = bounds;
+    const size = step * scale;
+    const [left, top] = project(-180, 90);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, 360 * scale, 180 * scale);
+    ctx.clip();
+    ctx.lineJoin = 'round';
+    const hex = (x, y, w) => {
+      const h = w / Math.sqrt(3);
+      ctx.moveTo(x, y - h);
+      ctx.lineTo(x + w / 2, y - h / 2);
+      ctx.lineTo(x + w / 2, y + h / 2);
+      ctx.lineTo(x, y + h);
+      ctx.lineTo(x - w / 2, y + h / 2);
+      ctx.lineTo(x - w / 2, y - h / 2);
+      ctx.closePath();
+    };
+    if ($('#hexMesh').checked && size >= (interactive && ctx.canvas.clientWidth < 700 ? 4.5 : 8)) {
+      ctx.beginPath();
+      const y0 = Math.floor(Math.max(-90, south) / spacing()) - 1;
+      const y1 = Math.ceil(Math.min(90, north) / spacing()) + 1;
+      const x0 = Math.floor(Math.max(-180, west) / step) - 1;
+      const x1 = Math.ceil(Math.min(180, east) / step) + 1;
+      for (let j = y0; j <= y1; j++) {
+        for (let i = x0; i <= x1; i++) {
+          const [x, y] = project((i + (j & 1) / 2) * step, j * spacing());
+          hex(x, y, size);
+        }
+      }
+      ctx.strokeStyle = mesh;
+      ctx.lineWidth = interactive ? (size < 8 ? 0.5 : 0.65) : 0.9;
+      ctx.stroke();
+    }
+    const width = Math.max(interactive ? 7 : 11, size);
+    for (const [s, visits] of areas) {
+      if (s.cy + width / scale < south || s.cy - width / scale > north) continue;
+      const n = visits.length;
+      const focused = interactive && selected === s;
+      for (const lng of s.cx === -180 ? [-180, 180] : [s.cx]) {
+        if (lng + width / scale < west || lng - width / scale > east) continue;
+        const [x, y] = project(lng, s.cy);
+        if (interactive && size < width) dots.push({ s, x, y });
+        ctx.beginPath();
+        hex(x, y, width);
+        ctx.fillStyle = palette[n >= 5 ? 2 : n >= 2 ? 1 : 0];
+        ctx.fill();
+        ctx.lineWidth = focused ? 2.3 : width >= 18 ? 1.4 : 0.85;
+        ctx.strokeStyle = focused ? '#153b59' : border;
+        ctx.stroke();
+        if (interactive && !focused && width > 29) {
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = '600 ' + Math.min(19, width * 0.42) + 'px Plex,sans-serif';
+          ctx.fillStyle = n === 1 ? '#063e51' : '#fff';
+          ctx.fillText(String(n), x, y, width * 0.75);
+        }
+      }
+    }
+    ctx.restore();
+  }
   const current = () => counts[level];
   const title = (s) => s.name || 'Зона у «' + (current().get(s)?.[0].name || 'метки') + '»';
   function groupVisits(points) {
@@ -142,7 +234,7 @@ const travel = (() => {
     for (const p of points) {
       const areas = locate(p);
       for (const k of keys) {
-        const s = areas[k];
+        const s = k === 'hex' ? hexAt(p.lng, p.lat, p) : areas[k];
         if (!s) continue;
         if (!counts[k].has(s)) counts[k].set(s, []);
         counts[k].get(s).push(p);
@@ -152,7 +244,31 @@ const travel = (() => {
   }
   function regroup() {
     active = shown.filter((p) => p.visit !== 'Нет');
+    cells.clear();
     counts = groupVisits(active);
+    if (level === 'hex' && selected) selected = cells.get(selected.id) || null;
+    const seen = new Set(),
+      repeated = new Set();
+    for (const [cell, pts] of counts.hex) {
+      const places = unique(pts.map((p) => locate(p).cities?.name || p.name));
+      cell.name = places.slice(0, 2).join(' · ') + (places.length > 2 ? ' +' + (places.length - 2) : '');
+      if (seen.has(cell.name)) repeated.add(cell.name);
+      seen.add(cell.name);
+    }
+    const digits = step >= 1 ? 1 : step >= 0.05 ? 2 : 3;
+    for (const cell of counts.hex.keys()) {
+      if (repeated.has(cell.name)) {
+        const { cx, cy } = cell;
+        cell.name +=
+          ' · ' +
+          Math.min(90, Math.abs(cy)).toFixed(digits) +
+          (cy >= 0 ? '° N' : '° S') +
+          ' ' +
+          Math.abs(cx).toFixed(digits) +
+          (cx >= 0 ? '° E' : '° W');
+      }
+    }
+    $('#hexTools').hidden = level !== 'hex';
     if (!current().has(selected)) selected = null;
     rows = [...current().keys()].sort(
       (a, b) => current().get(b).length - current().get(a).length || title(a).localeCompare(title(b), 'ru'),
@@ -201,7 +317,7 @@ const travel = (() => {
               '</b></button>',
           )
           .join('');
-    const lost = active.filter((p) => !locate(p)[level]);
+    const lost = level === 'hex' ? [] : active.filter((p) => !locate(p)[level]);
     $('#tripNote').innerHTML =
       (level === 'cities'
         ? custom
@@ -240,6 +356,13 @@ const travel = (() => {
     if (!current().has(s)) return;
     selected = s;
     const points = current().get(s);
+    if (level === 'hex') {
+      const x = s.cx === -180 && points[0].lng > 0 ? 180 : s.cx;
+      const b = L.latLngBounds([s.cy - step * 0.95, x - step * 0.95], [s.cy + step * 0.95, x + step * 0.95]);
+      world.fitBounds(b, { animate: false, padding: [28, 22], maxZoom: 14 });
+      regroup();
+      return;
+    }
     const bounds = L.latLngBounds(points.map(coords));
     // Skip distant islands when framing a country or a far-eastern region at the date line.
     const main = s.parts.reduce((best, p) => (area(p) > area(best) ? p : best));
@@ -300,31 +423,46 @@ const travel = (() => {
         if (width) ctx.stroke(p.path);
       }
     }
-    for (const s of atlas.countries.shapes) paintShape(s, '#d4e0ea', '#ffffff', 0.9);
+    for (const s of atlas.countries.shapes)
+      paintShape(s, level === 'hex' && step * k < 9 ? '#c2d4e2' : '#d4e0ea', '#ffffff', 0.9);
     if (level !== 'countries' && k > 5) {
       for (const s of atlas.regions.shapes) paintShape(s, null, '#ffffff', level === 'regions' ? 0.85 : 0.55);
     }
-    for (const s of rows) {
-      const v = current().get(s).length;
-      paintShape(s, ink(v), selected === s ? '#0c405d' : '#fff', selected === s ? 2 : 0.8);
-    }
+    if (level !== 'hex')
+      for (const s of rows) {
+        const v = current().get(s).length;
+        paintShape(s, ink(v), selected === s ? '#0c405d' : '#fff', selected === s ? 2 : 0.8);
+      }
     ctx.restore();
     dots = [];
-    for (const s of rows) {
-      const p = current().get(s)[0];
-      if (s.parts.some((q) => (q.maxX - q.minX) * k > 14 && (q.maxY - q.minY) * k > 10)) continue;
-      const x = X + k * p.lng,
-        y = Y - k * p.lat;
-      if (x < 0 || x > w || y < 0 || y > h) continue;
-      dots.push({ x, y, s });
-      ctx.beginPath();
-      ctx.arc(x, y, 4.7, 0, Math.PI * 2);
-      ctx.fillStyle = ink(current().get(s).length);
-      ctx.fill();
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
+    if (level === 'hex')
+      hexLayer(
+        ctx,
+        (x, y) => [X + x * k, Y - y * k],
+        k,
+        { west, east, north, south },
+        current(),
+        colors,
+        '#fff',
+        step * k < 9 ? 'rgba(70,111,135,.085)' : 'rgba(70,111,135,.16)',
+        true,
+      );
+    else
+      for (const s of rows) {
+        const p = current().get(s)[0];
+        if (s.parts.some((q) => (q.maxX - q.minX) * k > 14 && (q.maxY - q.minY) * k > 10)) continue;
+        const x = X + k * p.lng,
+          y = Y - k * p.lat;
+        if (x < 0 || x > w || y < 0 || y > h) continue;
+        dots.push({ x, y, s });
+        ctx.beginPath();
+        ctx.arc(x, y, 4.7, 0, Math.PI * 2);
+        ctx.fillStyle = ink(current().get(s).length);
+        ctx.fill();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
     if (selected) {
       ctx.fillStyle = '#fff';
       ctx.strokeStyle = '#174460';
@@ -341,6 +479,11 @@ const travel = (() => {
     const { x, y } = e.containerPoint,
       { lng, lat } = e.latlng;
     const item = dots.find((d) => Math.hypot(d.x - x, d.y - y) < 7);
+    if (level === 'hex') {
+      if (Math.abs(lng) > 180 || Math.abs(lat) > 90) return;
+      const cell = hexAt(lng, lat);
+      return current().has(cell) ? cell : item?.s;
+    }
     if (item) return item.s;
     return (level === 'cities' && custom && lookup(custom, lng, lat)) || lookup(atlas[level], lng, lat);
   }
@@ -440,13 +583,23 @@ const travel = (() => {
   all('[data-level]').forEach(
     (b) =>
       (b.onclick = () => {
-        if (!atlas) return;
         level = b.dataset.level;
+        if (!atlas) {
+          for (const tab of all('[data-level]')) tab.classList.toggle('active', tab === b);
+          return;
+        }
         selected = null;
         world.closePopup();
         regroup();
       }),
   );
+  $('#hexStep').onchange = (e) => {
+    step = Number(e.target.value);
+    selected = null;
+    world.closePopup();
+    regroup();
+  };
+  $('#hexMesh').onchange = draw;
   $('#tripItems').onclick = (e) => {
     const b = e.target.closest('[data-zoom]');
     if (b) focus(rows[+b.dataset.zoom]);
@@ -458,7 +611,7 @@ const travel = (() => {
   $('#tripDetails').onclick = () =>
     dialog(
       'Как считаем поездки',
-      '<p>Каждая закрашенная территория содержит хотя бы одну метку «Был здесь». Названия списков, год, группа и поиск работают так же, как на основной карте.</p><p>Числа наверху — количество разных территорий. Цвет показывает количество меток, включая повторные посещения. Малые территории на общем плане дополнительно отмечены кружками.</p><p>Границы стран и регионов обобщены по Natural Earth. Острова, спорные территории, пограничные и прибрежные точки могут определяться неточно.</p><p>«Города» показывает контуры плотной застройки Natural Earth по спутниковым данным 2002–2003 годов. Несколько городов могут входить в один контур. Через «Границы GeoJSON» можно добавить уточнённые полигоны для текущего сеанса.</p>',
+      '<p>Каждая закрашенная территория содержит хотя бы одну метку «Был здесь». Названия списков, год, группа и поиск работают так же, как на основной карте.</p><p>Числа наверху — количество разных территорий. Цвет показывает количество меток, включая повторные посещения. Малые территории на общем плане дополнительно отмечены кружками.</p><p>Шестиугольники объединяют метки независимо от границ. Ширина ячейки задаётся в градусах долготы. Сетка закреплена на карте, её площадь на местности уменьшается к полюсам. При отдалении мелкие ячейки показаны увеличенными значками. В подписях указаны названия городов или меток. Когда названия повторяются, добавлены координаты центра ячейки. Шаг и видимость сетки сохраняются в JPG.</p><p>Границы стран и регионов обобщены по Natural Earth. Острова, спорные территории, пограничные и прибрежные точки могут определяться неточно.</p><p>«Города» показывает контуры плотной застройки Natural Earth по спутниковым данным 2002–2003 годов. Несколько городов могут входить в один контур. Через «Границы GeoJSON» можно добавить уточнённые полигоны для текущего сеанса.</p>',
     );
   $('#tripFind').onclick = () => {
     if (!atlas) return toast('Дождись загрузки границ');
@@ -655,8 +808,9 @@ const travel = (() => {
     const name = clean($('#posterName').value) || 'Мои путешествия',
       sub = clean($('#posterSub').value);
     label(
-      ['СТРАНЫ И ТЕРРИТОРИИ', 'РЕГИОНЫ', 'ГОРОДСКИЕ ТЕРРИТОРИИ'][keys.indexOf(level)] +
-        (sub ? '    /    ' + sub : ''),
+      ['СТРАНЫ И ТЕРРИТОРИИ', 'РЕГИОНЫ', 'ГОРОДСКИЕ ТЕРРИТОРИИ', 'ШЕСТИУГОЛЬНИКИ  ·  ' + stepText()][
+        keys.indexOf(level)
+      ] + (sub ? '    /    ' + sub : ''),
       79,
       58,
       21,
@@ -665,18 +819,29 @@ const travel = (() => {
       970,
     );
     label(name, 74, 130, 65, 620, fg, 1020);
-    ['Страны', 'Регионы', 'Города', 'Метки'].forEach((caption, i) => {
+    const metrics =
+      level === 'hex'
+        ? ['countries', 'cities', 'hex', 'points']
+        : ['countries', 'regions', 'cities', 'points'];
+    const names = {
+      countries: 'Страны',
+      regions: 'Регионы',
+      cities: 'Города',
+      hex: 'Ячейки',
+      points: 'Метки',
+    };
+    metrics.forEach((caption, i) => {
       const x = 1180 + 175 * i;
       label(
-        i === 3 ? points.length : areas[keys[i]].size,
+        i === 3 ? points.length : areas[caption].size,
         x,
         99,
         57,
         600,
-        level === keys[i] ? accent : fg,
+        level === caption ? accent : fg,
         160,
       );
-      label(caption, x, 133, 22, 450, muted, 160);
+      label(names[caption], x, 133, 22, 450, muted, 160);
     });
     rule(170);
     rule(949);
@@ -692,10 +857,13 @@ const travel = (() => {
       north = rect.getNorth();
     const scale = Math.min(1790 / (east - west), 735 / (north - south));
     // A gently curved compromise projection for the full world. Local exports retain the map extent.
-    const project = full
-      ? (x, y) => [960 + 4.72 * x * Math.cos((y * Math.PI) / 305), 557 - 4.25 * (y - 1)]
-      : (x, y) => [960 + (x - center.lng) * scale, 557 - (y - center.lat) * scale];
-    if (full) {
+    const project =
+      full && level === 'hex'
+        ? (x, y) => [960 + 4.08 * x, 558 - 4.08 * y]
+        : full
+          ? (x, y) => [960 + 4.72 * x * Math.cos((y * Math.PI) / 305), 557 - 4.25 * (y - 1)]
+          : (x, y) => [960 + (x - center.lng) * scale, 557 - (y - center.lat) * scale];
+    if (full && level !== 'hex') {
       ctx.strokeStyle = night ? '#213a52' : '#e0e9e9';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -731,28 +899,43 @@ const travel = (() => {
     }
     for (const s of atlas.countries.shapes) paint(s, country, border, 1);
     if (level !== 'countries' && !full) for (const s of atlas.regions.shapes) paint(s, null, border, 0.75);
-    for (const s of areas[level].keys()) {
-      const n = areas[level].get(s).length;
-      paint(s, palette[n >= 5 ? 2 : n >= 2 ? 1 : 0], border, level === 'cities' ? 0.3 : 1);
-    }
-    for (const s of areas[level].keys()) {
-      if (
-        s.parts.some(
-          (p) =>
-            (p.maxX - p.minX) * (full ? 4.7 : scale) > 15 && (p.maxY - p.minY) * (full ? 4.25 : scale) > 12,
+    if (level === 'hex') {
+      const bounds = full ? { west: -180, east: 180, north: 90, south: -90 } : { west, east, north, south };
+      hexLayer(
+        ctx,
+        project,
+        full ? 4.08 : scale,
+        bounds,
+        areas.hex,
+        palette,
+        border,
+        night ? 'rgba(152,188,220,.19)' : 'rgba(57,106,120,.2)',
+        false,
+      );
+    } else {
+      for (const s of areas[level].keys()) {
+        const n = areas[level].get(s).length;
+        paint(s, palette[n >= 5 ? 2 : n >= 2 ? 1 : 0], border, level === 'cities' ? 0.3 : 1);
+      }
+      for (const s of areas[level].keys()) {
+        if (
+          s.parts.some(
+            (p) =>
+              (p.maxX - p.minX) * (full ? 4.7 : scale) > 15 && (p.maxY - p.minY) * (full ? 4.25 : scale) > 12,
+          )
         )
-      )
-        continue;
-      const pts = areas[level].get(s),
-        p = pts[0],
-        [x, y] = project(p.lng, p.lat);
-      ctx.fillStyle = palette[pts.length >= 5 ? 2 : pts.length >= 2 ? 1 : 0];
-      ctx.beginPath();
-      ctx.arc(x, y, 5.5, 0, 2 * Math.PI);
-      ctx.fill();
-      ctx.strokeStyle = border;
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
+          continue;
+        const pts = areas[level].get(s),
+          p = pts[0],
+          [x, y] = project(p.lng, p.lat);
+        ctx.fillStyle = palette[pts.length >= 5 ? 2 : pts.length >= 2 ? 1 : 0];
+        ctx.beginPath();
+        ctx.arc(x, y, 5.5, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
     }
     if ($('#drawPlaces').checked) {
       ctx.fillStyle = night ? '#fff9e8' : '#fff';
@@ -772,7 +955,12 @@ const travel = (() => {
       const x = 192 + i * 123;
       ctx.fillStyle = palette[i];
       ctx.beginPath();
-      ctx.arc(x, 1011, 11, 0, Math.PI * 2);
+      if (level === 'hex') {
+        for (let j = 0; j < 6; j++) {
+          const a = (j * Math.PI) / 3;
+          ctx.lineTo(x + 12 * Math.sin(a), 1011 - 12 * Math.cos(a));
+        }
+      } else ctx.arc(x, 1011, 11, 0, Math.PI * 2);
       ctx.fill();
       label(v, x + 22, 1019, 23, 500, fg, 150);
     });
