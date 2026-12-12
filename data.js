@@ -166,9 +166,13 @@ function decodeJSON(s) {
     'Нужен файл UserDataMap или GeoJSON',
   );
   const names = new Map(obj.lists.map((l) => [l.id, l.name]));
+  check(
+    obj.lists.every((l) => l && clean(l.name)) && obj.points.every((p) => p && names.has(p.list)),
+    'Повреждены ссылки на списки',
+  );
   return { lists: obj.lists, rows: obj.points.map((p) => ({ ...p, list: names.get(p.list) })) };
 }
-function stage(input, db, defaultList) {
+function stage(input, db, defaultList, opening = false) {
   const lists = [],
     points = [],
     errors = [],
@@ -195,7 +199,7 @@ function stage(input, db, defaultList) {
       const p = validate(r);
       p.list = addList(clean(r.list) || defaultList).id;
       const key = signature(p);
-      if (seen.has(key)) {
+      if (!opening && seen.has(key)) {
         duplicates++;
         return;
       }

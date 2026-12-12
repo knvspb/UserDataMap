@@ -3,6 +3,8 @@ const $ = (s) => document.querySelector(s),
   all = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[<>"'&]/g, (c) => '&#' + c.charCodeAt(0) + ';');
 const paths = {
+  disk: 'M4 3h13l4 4v14H3V3zM7 3v6h9V3M7 21v-8h10v8',
+  git: 'M6 3a3 3 0 1 1 0 6 3 3 0 0 1 0-6M6 9v6M6 15a3 3 0 1 1 0 6 3 3 0 0 1 0-6M18 3a3 3 0 1 1 0 6 3 3 0 0 1 0-6M18 9q0 9-9 9',
   menu: 'M3 5h18M3 12h18M3 19h18',
   x: 'M5 5l14 14M19 5 5 19',
   plus: 'M5 12h14M12 5v14',
@@ -40,21 +42,9 @@ const icon = (k) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k === 'dots' ? 3.4 : 1.85}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[k]}"/></svg>`;
 all('[data-i]').forEach((b) => b.insertAdjacentHTML('afterbegin', icon(b.dataset.i)));
 all('button[title]').forEach((b) => b.setAttribute('aria-label', b.title));
-const storeKey = 'UserDataMap.1',
-  modal = $('#modal');
-let db,
-  raw,
-  canWrite = true,
+const modal = $('#modal');
+let db = demoData(),
   timer;
-try {
-  raw = localStorage.getItem(storeKey);
-  db = raw ? JSON.parse(raw) : demoData();
-  check(Array.isArray(db.points) && db.lists.length, 'Формат данных');
-} catch {
-  db = demoData();
-  canWrite = false;
-  $('#storage').textContent = 'Хранилище недоступно';
-}
 let hidden = new Set(),
   shown = [],
   view = 'map',
@@ -74,21 +64,9 @@ function toast(msg) {
   timer = setTimeout(() => ($('#toast').hidden = true), 3500);
 }
 function save(next) {
-  try {
-    check(canWrite, 'Браузер не разрешает сохранение. Проверь доступ к хранилищу.');
-    check(raw === localStorage.getItem(storeKey), 'Данные изменились в другой вкладке. Обнови страницу.');
-    const s = JSON.stringify(next);
-    localStorage.setItem(storeKey, s);
-    db = next;
-    raw = s;
-    return true;
-  } catch (e) {
-    const msg =
-      e.name === 'QuotaExceededError' ? 'Недостаточно места в браузере. Экспортируй данные.' : e.message;
-    if (modal.open) $('#error').textContent = msg;
-    else toast(msg);
-    return false;
-  }
+  db = next;
+  setDirty(true);
+  return true;
 }
 const map = L.map('map', { zoomControl: false, minZoom: 2, maxZoom: 19, worldCopyJump: true }).setView(
   [59.932, 30.3215],
@@ -516,7 +494,7 @@ function editor(p) {
       refresh();
       if (!shown.includes(item)) refresh(true);
       if (view === 'map') focusPoint(item);
-      toast('Метка сохранена');
+      toast('Карта изменена. Сохрани файл или набор на GitHub.');
     },
     'Сохранить',
     p.id ? delButton : '',
@@ -579,11 +557,6 @@ document.addEventListener('click', (e) => {
     }
   }
 });
-$('#storage').onclick = () =>
-  dialog(
-    'Хранение данных',
-    '<p>Метки и списки сохраняются в этом браузере на этом устройстве. После очистки данных сайта они исчезнут.</p><p>Для резервной копии выбери «Экспорт» → «Все данные» → JSON. На другом устройстве открой «Импорт» и выбери этот файл.</p><p>Подложка загружается по сети. Поставщик карты получает запросы участков, которые видны на экране.</p>',
-  );
 $('#demo').onclick = () =>
   dialog(
     'Демонстрационные данные',
@@ -641,10 +614,8 @@ function renderOther() {
   $('#other').innerHTML = html;
 }
 refresh();
-if (raw && shown.length) fit(shown);
 
-function download(kind, points, lists, title = 'UserDataMap') {
-  const data = makeExport(kind, points, lists);
+function download(kind, points, lists, title = 'UserDataMap', data = makeExport(kind, points, lists)) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }));
   a.download = title + '.' + kind;
@@ -685,13 +656,13 @@ async function getFile(file) {
   } catch {
     s = new TextDecoder('windows-1251').decode(bytes);
   }
-  return /\.json$|\.geojson$/i.test(file.name) ? decodeJSON(s) : { rows: records(csvRows(s)) };
+  return /\.json$|\.geojson$/i.test(file.name) ? decodeJSON(s) : decodeTable(s);
 }
 $('#import').onclick = () => {
   let batch;
   dialog(
     'Импорт меток',
-    `<p class="muted">Выбери файл или вставь строки из таблицы. Для Excel читается первый лист.</p>
+    `<p class="muted">Новые метки добавятся к текущей карте. Для замены выбери «Файл → Открыть файл». Для Excel читается первый лист.</p>
  <input id="file" type="file" accept=".xlsx,.xls,.txt,.csv,.tsv,.geojson,.json" aria-label="Файл">
  <label>Вставить текст<textarea rows="3" id="paste" placeholder="Дворцовый мост;59.9407;30.3086"></textarea></label>
  <small>Порядок без заголовков — название, широта, долгота, список, группа, дата, ссылка, заметка. Разделитель — точка с запятой, табуляция или запятая.</small>

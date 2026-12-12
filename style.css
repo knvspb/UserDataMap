@@ -988,3 +988,98 @@ td button {
 #map.picking .leaflet-interactive {
   cursor: crosshair;
 }
+#fileMenu {
+  position: fixed;
+  top: 61px;
+  right: 200px;
+  background: white;
+  padding: 7px;
+  box-shadow: var(--shadow);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  z-index: 11;
+}
+#fileMenu button {
+  border: 0;
+  width: 100%;
+  justify-content: flex-start;
+}
+hr {
+  border: none;
+  border-top: 1px solid var(--border);
+}
+#write {
+  position: relative;
+}
+#write.changed:after {
+  content: '';
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 100%;
+  background: #ef8123;
+  border: 2px solid white;
+}
+#storage {
+  min-width: 0;
+}
+#storage span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#storage svg {
+  color: var(--blue);
+}
+.gitrow {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.gitrow b {
+  flex: 1;
+  overflow-wrap: anywhere;
+  min-width: 100px;
+}
+#remoteRows {
+  max-height: 34vh;
+  overflow: auto;
+}
+#remoteRows button {
+  padding: 4px 7px;
+  font-size: 13px;
+  min-height: 32px;
+}
+#modal:has(#remoteRows) {
+  width: min(590px, 94vw);
+}
+#modal p {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1250px) {
+  #git span,
+  #add span {
+    display: none;
+  }
+}
+@media (max-width: 1070px) {
+  #write span {
+    display: none;
+  }
+}
+@media (max-width: 420px) {
+  .brand img {
+    display: none;
+  }
+}
+@media (max-width: 355px) {
+  #add {
+    font-size: 0;
+    gap: 0;
+  }
+}
