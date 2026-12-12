@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Интерактивная карта · UserDataMap</title>
+    <link rel="icon" href="logo.svg" />
+    <link rel="stylesheet" href="lib/leaflet.css" />
+    <link rel="stylesheet" href="lib/cluster.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="lib/leaflet.js"></script>
+    <script defer src="lib/cluster.js"></script>
+    <script defer src="lib/heat.js"></script>
+    <script defer src="lib/xlsx.full.min.js"></script>
+    <script defer src="data.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <button id="menu" class="plain mobile" data-i="menu" title="Открыть списки"></button
+        ><img src="logo.svg" width="36" height="36" alt="" />Моя карта
+      </div>
+      <nav>
+        <button data-view="map" data-i="map" class="active">Карта</button
+        ><button data-view="table" data-i="table">Таблица</button
+        ><button data-view="stats" data-i="chart">Статистика</button>
+      </nav>
+      <div class="actions">
+        <button id="import" data-i="up" title="Импорт"><span>Импорт</span></button
+        ><button id="export" data-i="down" title="Экспорт"><span>Экспорт</span></button
+        ><button id="add" class="primary" data-i="plus" title="Добавить метку">
+          Добавить<span>метку</span>
+        </button>
+      </div>
+    </header>
+    <div id="shade"></div>
+    <aside>
+      <section class="lists">
+        <div class="line">
+          <h2>Мои списки</h2>
+          <button class="plain" id="newList" data-i="plus" title="Создать список"></button
+          ><button class="mobile plain" data-i="x" id="hide" title="Закрыть панель"></button>
+        </div>
+        <div id="lists"></div>
+      </section>
+      <section class="filters">
+        <div class="line">
+          <h2 id="pointsTitle">Метки</h2>
+          <button id="reset" class="plain link" hidden>Сбросить</button
+          ><button id="sort" class="plain" data-i="sort" title="Сортировка"></button>
+        </div>
+        <label class="search"
+          ><span data-i="search"></span
+          ><input type="search" id="query" placeholder="Поиск по меткам" aria-label="Поиск по меткам"
+        /></label>
+        <div class="row">
+          <label class="field"
+            ><span data-i="folder"></span
+            ><select id="group" aria-label="Группа"></select></label
+          ><label class="field"
+            ><span data-i="date"></span
+            ><select id="year" aria-label="Год"></select
+          ></label>
+        </div>
+      </section>
+      <div id="points"></div>
+      <footer>
+        <button id="storage" class="plain" data-i="save">Данные в браузере</button
+        ><button id="demo" class="plain link">Демо</button>
+      </footer>
+    </aside>
+    <main>
+      <div id="mapView">
+        <div id="map" aria-label="Интерактивная карта"></div>
+        <div class="float modes">
+          <button class="active" data-mode="pins" data-i="pin">Метки</button
+          ><button data-mode="clusters" data-i="cluster">Кластеры</button
+          ><button data-mode="heat" data-i="heat">Тепловая карта</button>
+        </div>
+        <div class="float layers">
+          <button id="layers" data-i="layers" title="Слои карты">
+            <span>Слои</span><i data-i="chev"></i>
+          </button>
+        </div>
+        <div class="float pane" id="layerMenu" hidden></div>
+        <div class="tools">
+          <div class="float">
+            <button id="fit" data-i="fit" title="Показать все выбранные метки"></button>
+          </div>
+          <div class="float">
+            <button id="plus" data-i="plus" title="Приблизить"></button
+            ><button id="minus" data-i="minus" title="Отдалить"></button>
+          </div>
+          <div class="float"><button id="locate" data-i="locate" title="Моё местоположение"></button></div>
+        </div>
+        <div id="pick" class="float" hidden>
+          <span>Укажи точку на карте</span><button class="plain link" id="cancelPick">Отмена</button>
+        </div>
+        <div class="float" id="offline" hidden>Не удалось загрузить карту. Проверь подключение к сети.</div>
+      </div>
+      <div id="other" hidden></div>
+    </main>
+    <dialog id="modal" aria-labelledby="modalTitle"></dialog>
+    <div id="toast" role="status" hidden></div>
+    <noscript>Для работы карты включи JavaScript.</noscript>
+  </body>
+</html>
