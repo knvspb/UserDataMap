@@ -135,7 +135,7 @@
     const file = await api(s, filePath(row.name) + ref(s), 'GET', null, true);
     const object = JSON.parse(file);
     check(
-      object.application === 'UserDataMap' && object.version === 1,
+      object.application === 'UserDataMap' && [1, 2].includes(object.version),
       'Файл не является набором приложения.',
     );
     return asMap(decodeJSON(file));
@@ -203,9 +203,7 @@
         if (!confirm('Заменить набор «' + name + '» текущей картой в ' + s.repo + '?')) return;
       }
       const revision = db;
-      const content = toBase64(
-        JSON.stringify({ application: 'UserDataMap', version: 1, lists: db.lists, points: db.points }),
-      );
+      const content = toBase64(JSON.stringify({ application: 'UserDataMap', ...projectData(db) }));
       await privateRepo(s);
       if (sha) await readSet(s, { name, sha });
       const result = await api(s, filePath(name), 'PUT', {

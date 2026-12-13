@@ -1498,3 +1498,57 @@ hr {
     max-width: 94px;
   }
 }
+#collect {
+  position: absolute;
+  top: 78px;
+  left: 20px;
+  z-index: 3;
+  max-width: calc(100% - 40px);
+  padding: 3px;
+}
+#collectBody {
+  width: min(310px, calc(100vw - 46px));
+  padding: 5px;
+}
+#collectBody .line {
+  gap: 4px;
+  margin: 0 0 4px;
+}
+#collectBody button {
+  padding: 0 7px;
+  font-size: 13px;
+}
+#collectBody select {
+  padding: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+#lists {
+  grid-template-columns: minmax(0, 1fr);
+}
+.list .plain[data-fold] {
+  width: 17px;
+  padding: 0;
+}
+#levelSettings {
+  padding: 0 9px;
+}
+@media (max-width: 620px) {
+  #collect {
+    left: 10px;
+    top: 62px;
+  }
+  #collectStart {
+    font-size: 12px;
+    min-height: 30px;
+  }
+  .travelHead h2 {
+    font-size: 16px;
+  }
+  .travelHead small {
+    font-size: 10px;
+  }
+  #levelSettings {
+    padding: 0 5px;
+  }
+}

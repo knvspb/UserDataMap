@@ -6,13 +6,31 @@ const clean = (x) => String(x ?? '').trim();
 const unique = (arr) => [...new Set(arr)];
 const plannedList = (name) => /хочу посетить|в планах|планы|wishlist|want to visit/i.test(name || '');
 const demoData = () => ({
-  lists: ['Обследованные мосты', 'Путешествия', 'Хочу посетить'].map((name, i) => ({
-    id: 's' + i,
-    name,
-    color: colors[i],
-    icon: symbols[i],
-    demo: true,
-  })),
+  lists: ['Обследованные мосты', 'Путешествия', 'Хочу посетить']
+    .map((name, i) => ({
+      id: 's' + i,
+      name,
+      color: colors[i],
+      icon: symbols[i],
+      demo: true,
+    }))
+    .concat(
+      [
+        ['it', 's1', 'Италия', 'countries'],
+        ['la', 'it', 'Лацио', 'regions'],
+        ['rm', 'la', 'Рим', 'cities'],
+        ['to', 'it', 'Тоскана', 'regions'],
+        ['fi', 'to', 'Флоренция', 'cities'],
+      ].map(([id, parent, name, level]) => ({
+        id,
+        parent,
+        name,
+        level,
+        icon: 'folder',
+        color: colors[1],
+        demo: true,
+      })),
+    ),
   points: [
     ['Дворцовый мост', 59.9407, 30.3086, 0, 'Мосты Невы', '2025-08-16'],
     ['Исаакиевский собор', 59.9341, 30.3061, 1, 'Петербург', '2025-08-15'],
@@ -50,7 +68,7 @@ const demoData = () => ({
     name,
     lat,
     lng,
-    list: 's' + i,
+    list: name === 'Колизей' ? 'rm' : name === 'Понте Веккьо' ? 'fi' : 's' + i,
     group,
     date,
     url: '',
@@ -79,7 +97,62 @@ function dateValue(v) {
     return [y, ('0' + m).slice(-2), ('0' + d).slice(-2)].join('-');
   throw Error('Укажи год или дату в формате ДД.ММ.ГГГГ');
 }
+const geoLevels = [
+  ['countries', 'Страны'],
+  ['regions', 'Регионы'],
+  ['cities', 'Города'],
+  ['hex', 'Шестиугольники'],
+];
+const viewLevels = [['lists', 'По списку и масштабу'], ['auto', 'По масштабу'], ...geoLevels];
+const knownLevel = (name, choices = geoLevels) => (choices.some(([v]) => v === name) ? name : '');
+const folderSep = ' › ';
+function listPaths(lists) {
+  const index = new Map(lists.map((l) => [l.id, l])),
+    paths = new Map();
+  check(index.size === lists.length, 'Повтор идентификатора списка');
+  for (const l of lists) {
+    const stack = [],
+      seen = new Set();
+    let node = l;
+    while (node && !paths.has(node.id)) {
+      check(!seen.has(node.id), 'Вложенность списков зациклена');
+      check(clean(node.name) && !clean(node.name).includes('›'), 'В названии списка нельзя использовать «›»');
+      stack.push(node);
+      seen.add(node.id);
+      if (!node.parent) break;
+      node = index.get(node.parent);
+      check(node, 'Не найден родительский список');
+    }
+    for (const a of stack.reverse())
+      paths.set(a.id, (a.parent ? paths.get(a.parent) + folderSep : '') + clean(a.name));
+  }
+  check(
+    unique([...paths.values()].map((n) => n.toLowerCase())).length === lists.length,
+    'Повтор пути списка',
+  );
+  return paths;
+}
+const pathText = (path) => path?.map(([lat, lng]) => lat + ', ' + lng).join(' | ') || '';
+function parseLine(value, min = 2) {
+  if (!Array.isArray(value) && !clean(value)) return;
+  const vertices = Array.isArray(value)
+    ? value
+    : clean(value)
+        .split(/[|\n]+/)
+        .filter(clean)
+        .map((row) => row.trim().split(/\s*[,;]\s*|\s+/));
+  const path = vertices.map((v) => {
+    check(Array.isArray(v) && v.length === 2, 'Каждый узел задаётся парой широта, долгота');
+    return [coord(v[0], 90), coord(v[1], 180)];
+  });
+  check(
+    path.length >= min && (min < 2 || path.some(([x, y]) => x !== path[0][0] || y !== path[0][1])),
+    'Нужны хотя бы две разные точки маршрута',
+  );
+  return path;
+}
 function validate(o) {
+  const path = parseLine(o.path);
   const name = clean(o.name),
     url = clean(o.url);
   check(name, 'Нужно название');
@@ -92,8 +165,9 @@ function validate(o) {
   }
   return {
     name,
-    lat: coord(o.lat, 90),
-    lng: coord(o.lng, 180),
+    lat: path ? path[0][0] : coord(o.lat, 90),
+    lng: path ? path[0][1] : coord(o.lng, 180),
+    ...(path ? { path } : {}),
     date: dateValue(o.date),
     group: clean(o.group),
     url,
@@ -105,8 +179,19 @@ function validate(o) {
         : 'Да',
   };
 }
-const fields = ['name', 'lat', 'lng', 'list', 'group', 'date', 'url', 'note', 'visit'];
-const labels = ['Название', 'Широта', 'Долгота', 'Список', 'Группа', 'Дата', 'Ссылка', 'Заметка', 'Посещено'];
+const fields = ['name', 'lat', 'lng', 'list', 'group', 'date', 'url', 'note', 'visit', 'path'];
+const labels = [
+  'Название',
+  'Широта',
+  'Долгота',
+  'Список',
+  'Группа',
+  'Дата',
+  'Ссылка',
+  'Заметка',
+  'Посещено',
+  'Маршрут',
+];
 const aliases = [
   ['name', 'title', 'место', 'объект'],
   ['lat', 'latitude'],
@@ -117,6 +202,7 @@ const aliases = [
   ['link', 'url'],
   ['note', 'description', 'заметки', 'описание', 'комментарий'],
   ['visit', 'visited', 'был'],
+  ['path', 'route', 'линия'],
 ];
 function csvRows(text) {
   text = text
@@ -152,8 +238,12 @@ function records(rows) {
     (c) =>
       fields[aliases.findIndex((a, i) => [...a, labels[i].toLowerCase()].includes(clean(c).toLowerCase()))],
   );
-  const header = keys.includes('lat') || keys.includes('lng');
-  if (header) check(keys.includes('lat') && keys.includes('lng'), 'Нужны столбцы «Широта» и «Долгота»');
+  const header = keys.includes('lat') || keys.includes('lng') || keys.includes('path');
+  if (header)
+    check(
+      keys.includes('path') || (keys.includes('lat') && keys.includes('lng')),
+      'Нужны столбцы «Широта» и «Долгота»',
+    );
   else
     keys = Number.isFinite(+clean(rows[0][0]).replace(',', '.'))
       ? ['lat', 'lng', 'name', ...fields.slice(3)]
@@ -177,43 +267,73 @@ function decodeJSON(s) {
       rows: obj.features.map((f, i) => {
         const p = f.properties || {},
           [lng, lat] = f.geometry?.type === 'Point' ? f.geometry.coordinates : [];
-        return { ...p, name: p.name ?? p.title ?? 'Точка ' + (i + 1), lat, lng, line: i + 1 };
+        return {
+          ...p,
+          name: p.name ?? p.title ?? 'Точка ' + (i + 1),
+          lat,
+          lng,
+          path:
+            f.geometry?.type === 'LineString' ? f.geometry.coordinates.map(([x, y]) => [y, x]) : undefined,
+          line: i + 1,
+        };
       }),
     };
   if (Array.isArray(obj)) return { rows: obj };
   check(
-    obj.version === 1 && Array.isArray(obj.points) && Array.isArray(obj.lists),
+    [1, 2].includes(obj.version) && Array.isArray(obj.points) && Array.isArray(obj.lists),
     'Нужен файл UserDataMap или GeoJSON',
   );
-  const names = new Map(obj.lists.map((l) => [l.id, l.name]));
+  const names = listPaths(obj.lists);
   check(
     obj.lists.every((l) => l && clean(l.name)) && obj.points.every((p) => p && names.has(p.list)),
     'Повреждены ссылки на списки',
   );
-  return { lists: obj.lists, rows: obj.points.map((p) => ({ ...p, list: names.get(p.list) })) };
+  return {
+    travelLevel: obj.travelLevel,
+    lists: obj.lists.map((l) => ({ ...l, name: names.get(l.id) })),
+    rows: obj.points.map((p) => ({ ...p, list: names.get(p.list) })),
+  };
 }
 function stage(input, db, defaultList, opening = false) {
   const lists = [],
     points = [],
     errors = [],
-    byName = new Map(db.lists.map((l) => [l.name.toLowerCase(), l]));
+    paths = listPaths(db.lists),
+    byName = new Map(db.lists.map((l) => [paths.get(l.id).toLowerCase(), l]));
   const signature = (p) => JSON.stringify([p.list, ...fields.filter((k) => k !== 'list').map((k) => p[k])]);
   const seen = new Set(db.points.map(signature));
   let duplicates = 0;
-  function addList(name, l = {}) {
-    const key = name.toLowerCase();
-    if (byName.has(key)) return byName.get(key);
-    const item = {
-      id: uid(),
-      name,
-      color: colors.includes(l.color) ? l.color : colors[(db.lists.length + lists.length) % colors.length],
-      icon: symbols.includes(l.icon) ? l.icon : 'pin',
-    };
-    lists.push(item);
-    byName.set(key, item);
+  const styles = new Map((input.lists || []).map((l) => [clean(l.name).toLowerCase(), l]));
+  function addList(name) {
+    const parts = name.split('›').map(clean);
+    check(parts.every(Boolean), 'Пустое название в пути списка');
+    let parent = '',
+      path = '',
+      item;
+    for (const part of parts) {
+      path += (path ? folderSep : '') + part;
+      const key = path.toLowerCase(),
+        l = styles.get(key) || {};
+      item = byName.get(key);
+      if (!item) {
+        item = {
+          id: uid(),
+          name: part,
+          parent,
+          level: knownLevel(l.level),
+          color: colors.includes(l.color)
+            ? l.color
+            : colors[(db.lists.length + lists.length) % colors.length],
+          icon: symbols.includes(l.icon) ? l.icon : 'pin',
+        };
+        lists.push(item);
+        byName.set(key, item);
+      }
+      parent = item.id;
+    }
     return item;
   }
-  for (const l of input.lists || []) if (clean(l.name)) addList(clean(l.name), l);
+  for (const l of input.lists || []) if (clean(l.name)) addList(clean(l.name));
   input.rows.forEach((r, i) => {
     try {
       const p = validate({ ...r, list: clean(r.list) || defaultList });
@@ -231,24 +351,33 @@ function stage(input, db, defaultList, opening = false) {
   });
   return { lists, points, errors, duplicates };
 }
-function makeExport(kind, points, lists) {
-  const names = new Map(lists.map((l) => [l.id, l.name]));
-  const data = points.map((p) => fields.map((k) => (k === 'list' ? names.get(p.list) : p[k])));
+function tabular(p, name) {
+  return fields.map((k) => (k === 'list' ? name : k === 'path' ? pathText(p.path) : (p[k] ?? '')));
+}
+function projectData({ points, lists, travelLevel }) {
+  const version = travelLevel || lists.some((l) => l.parent || l.level) || points.some((p) => p.path) ? 2 : 1;
+  return { version, travelLevel, lists, points };
+}
+function makeExport(kind, points, lists, travelLevel) {
+  const names = listPaths(lists);
+  const data = points.map((p) => tabular(p, names.get(p.list)));
   if (kind === 'xlsx') {
     const book = XLSX.utils.book_new(),
       sheet = XLSX.utils.aoa_to_sheet([labels, ...data]);
-    sheet['!cols'] = [34, 15, 15, 28, 22, 14, 40, 45, 14].map((wch) => ({ wch }));
+    sheet['!cols'] = [34, 15, 15, 28, 22, 14, 40, 45, 14, 55].map((wch) => ({ wch }));
     XLSX.utils.book_append_sheet(book, sheet, 'Метки');
     return XLSX.write(book, { bookType: 'xlsx', type: 'array' });
   }
-  if (kind === 'json') return JSON.stringify({ version: 1, lists, points }, null, 2);
+  if (kind === 'json') return JSON.stringify(projectData({ lists, points, travelLevel }), null, 2);
   if (kind === 'geojson')
     return JSON.stringify(
       {
         type: 'FeatureCollection',
-        features: points.map(({ lat, lng, name, group, date, url, note, visit, list }) => ({
+        features: points.map(({ lat, lng, name, group, date, url, note, visit, list, path }) => ({
           type: 'Feature',
-          geometry: { type: 'Point', coordinates: [lng, lat] },
+          geometry: path
+            ? { type: 'LineString', coordinates: path.map(([y, x]) => [x, y]) }
+            : { type: 'Point', coordinates: [lng, lat] },
           properties: { name, group, date, url, note, visit, list: names.get(list) },
         })),
       },

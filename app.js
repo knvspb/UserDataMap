@@ -133,12 +133,15 @@ map.on('locationfound', (e) => {
 const coords = (p) => [p.lat, p.lng];
 function fit(rows) {
   if (!rows.length) return toast('Нет выбранных меток');
-  map.fitBounds(rows.map(coords), {
-    paddingTopLeft: [32, 96],
-    paddingBottomRight: [58, 42],
-    maxZoom: 15,
-    animate: false,
-  });
+  map.fitBounds(
+    rows.flatMap((p) => p.path || [coords(p)]),
+    {
+      paddingTopLeft: [32, 96],
+      paddingBottomRight: [58, 42],
+      maxZoom: 15,
+      animate: false,
+    },
+  );
 }
 function card(p) {
   const l = listOf(p.list);
@@ -152,7 +155,8 @@ function focusPoint(p, center = true) {
   switchView('map');
   drawer(false);
   map.closePopup();
-  if (center) map.setView(coords(p), Math.max(map.getZoom(), 14), { animate: false });
+  if (center && p.path) fit([p]);
+  else if (center) map.setView(coords(p), Math.max(map.getZoom(), 14), { animate: false });
 
   revealPoint(p);
   L.popup({
@@ -251,6 +255,7 @@ const HeatOverlay = L.Layer.extend({
       top = origin.y - heatPad;
     // Keep aggregation anchored to world pixels while panning.
     for (const p of this.points) {
+      if (p.path) continue;
       let pt = projected.get(p);
       if (!pt) {
         pt = map.project(p, 0);
@@ -313,6 +318,14 @@ function paint() {
   map.closePopup();
   mapDirty = view !== 'map';
   if (mapDirty) return;
+  lines?.remove();
+  lines = L.layerGroup().addTo(map);
+  for (const p of shown)
+    if (p.path)
+      L.polyline(p.path, { color: listOf(p.list).color, weight: 5, bubblingMouseEvents: false })
+        .bindTooltip(esc(p.name))
+        .on('click', () => focusPoint(p, false))
+        .addTo(lines);
   if (mode === 'heat' && layer instanceof HeatOverlay) {
     layer.setPoints(shown);
     return;
@@ -333,6 +346,7 @@ function paint() {
       : L.layerGroup();
   const grouped = new Map();
   for (const p of shown) {
+    if (p.path) continue;
     const key = coords(p).join();
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push(p);
@@ -345,6 +359,20 @@ function paint() {
       riseOnHover: true,
     });
     m.on('click', () => {
+      if (collecting && !picking) {
+        if ($('#drawMode').value === 'move') {
+          const list = $('#targetList').value;
+          if (list !== p.list && confirm('Перенести «' + p.name + '» в ' + treeNames.get(list) + '?')) {
+            save({ ...db, points: db.points.map((a) => (a === p ? { ...p, list, demo: false } : a)) });
+            refresh(true);
+          }
+          return;
+        }
+        if ($('#drawMode').value === 'route') {
+          addVertex(coords(p));
+          return;
+        }
+      }
       const same = grouped.get(key);
       if (picking) {
         const draft = { ...picking, lat: p.lat, lng: p.lng };
@@ -412,26 +440,96 @@ function filterOptions(id, values, label) {
     el.value,
   );
 }
-function renderLists() {
-  const total = db.points.length;
-  const sizes = new Map();
-  for (const p of db.points) sizes.set(p.list, (sizes.get(p.list) || 0) + 1);
-  $('#lists').innerHTML =
-    `<div class="list ${hidden.size ? '' : 'on'}"><button class="listName all" data-list="all">${icon('layers')}<span>Все метки</span><b>${total}</b></button></div>` +
+let chosen = '',
+  treeNames,
+  collapsed = new Set(['s1']),
+  collecting = false,
+  vertices = [],
+  guide,
+  lines;
+const branch = (id) =>
+  new Set(
     db.lists
-      .map(
-        (
-          l,
-        ) => `<div class="list ${hidden.has(l.id) ? 'off' : hidden.size === db.lists.length - 1 && hidden.size ? 'on' : ''}">
- <button class="listName" data-list="${l.id}" title="Показать только этот список"><i style="color:${l.color}">${icon(l.icon)}</i><span>${esc(l.name)}</span><b>${sizes.get(l.id) || 0}</b></button>
- <button class="plain" data-eye="${l.id}" title="${hidden.has(l.id) ? 'Показать' : 'Скрыть'} список">${icon(hidden.has(l.id) ? 'off' : 'eye')}</button>
- <button class="plain" data-settings="${l.id}" title="Изменить список">${icon('dots')}</button></div>`,
-      )
-      .join('');
+      .filter((l) => l.id === id || treeNames.get(l.id).startsWith(treeNames.get(id) + folderSep))
+      .map((l) => l.id),
+  );
+const listChoices = () => db.lists.map((l) => [l.id, treeNames.get(l.id)]);
+function resetTree() {
+  chosen = '';
+  collapsed.clear();
+  stopDrawing();
+}
+function renderLists() {
+  treeNames = listPaths(db.lists);
+  const groups = new Map(),
+    sizes = new Map();
+  for (const l of db.lists) {
+    const id = l.parent || '';
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(l);
+  }
+  for (const p of db.points) sizes.set(p.list, (sizes.get(p.list) || 0) + 1);
+  let html =
+    '<div class="list ' +
+    (!hidden.size ? 'on' : '') +
+    '"><button class="listName all" data-list="all">' +
+    icon('layers') +
+    '<span>Все метки</span><b>' +
+    db.points.length +
+    '</b></button></div>';
+  function row(l, d) {
+    const children = groups.get(l.id) || [],
+      sub = children.map((c) => row(c, d + 1)),
+      count = (sizes.get(l.id) || 0) + sub.reduce((v, r) => v + r.count, 0),
+      off = hidden.has(l.id) && sub.every((r) => r.off);
+    return {
+      count,
+      off,
+      html:
+        '<div class="list ' +
+        (off ? 'off' : chosen === l.id ? 'on' : '') +
+        '" style="padding-left:' +
+        Math.min(8 + d * 13, 78) +
+        'px">' +
+        (children.length
+          ? '<button class="plain" data-fold="' +
+            l.id +
+            '" aria-expanded="' +
+            !collapsed.has(l.id) +
+            '">' +
+            (collapsed.has(l.id) ? '▸' : '▾') +
+            '</button>'
+          : '') +
+        '<button class="listName" data-list="' +
+        l.id +
+        '" title="' +
+        esc(treeNames.get(l.id)) +
+        '"><i style="color:' +
+        l.color +
+        '">' +
+        icon(l.icon) +
+        '</i><span>' +
+        esc(l.name) +
+        '</span><b>' +
+        count +
+        '</b></button><button class="plain" data-eye="' +
+        l.id +
+        '" title="Видимость ветки">' +
+        icon(off ? 'off' : 'eye') +
+        '</button><button class="plain" data-settings="' +
+        l.id +
+        '" title="Настройки списка">' +
+        icon('dots') +
+        '</button></div>' +
+        (collapsed.has(l.id) ? '' : sub.map((r) => r.html).join('')),
+    };
+  }
+  $('#lists').innerHTML = html + (groups.get('') || []).map((l) => row(l, 0).html).join('');
+  $('#targetList').innerHTML = options(listChoices(), chosen || $('#targetList').value);
   $('#demo').hidden = !db.points.some((p) => p.demo) && !db.lists.some((l) => l.demo);
 }
 const entry = (p) =>
-  `<button class="entry" data-point="${p.id}">${badge(listOf(p.list))}<span><b>${esc(p.name)}</b><small>${esc([p.group || listOf(p.list).name, showDate(p.date)].filter(Boolean).join(' · '))}</small></span>${icon('right')}</button>`;
+  `<button class="entry" data-point="${p.id}">${badge(listOf(p.list))}<span><b>${esc(p.name)}</b><small>${esc([p.group || treeNames.get(p.list), showDate(p.date)].filter(Boolean).join(' · '))}</small></span>${icon('right')}</button>`;
 const empty = () =>
   `<div class="empty">${db.points.length ? 'Нет подходящих меток<button data-clear>Сбросить фильтры</button>' : 'Пока нет меток<button data-create>Добавить метку</button>'}</div>`;
 // Keep the full filtered dataset for the map and exports. Only mount rows
@@ -484,6 +582,7 @@ function revealPoint(p) {
 }
 function refresh(reset = false) {
   if (reset) {
+    chosen = '';
     hidden.clear();
     $('#query').value = $('#group').value = $('#year').value = '';
   }
@@ -509,7 +608,7 @@ function refresh(reset = false) {
       !hidden.has(p.list) &&
       (!g || p.group === g) &&
       p.date.startsWith(y) &&
-      (!q || [p.name, p.group, p.note, p.date, listOf(p.list).name].join(' ').toLowerCase().includes(q)),
+      (!q || [p.name, p.group, p.note, p.date, treeNames.get(p.list)].join(' ').toLowerCase().includes(q)),
   );
   if (sort === 'name') shown.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   if (sort === 'date') shown.sort((a, b) => b.date.localeCompare(a.date));
@@ -567,30 +666,37 @@ function dialog(title, content, submit, button = 'Сохранить', extra = '
   modal.scrollTop = 0;
 }
 const delButton = '<button type="button" class="plain danger" id="del">Удалить</button>';
-function listEditor(l) {
+function listEditor(l, parentId = l?.parent || '') {
+  const omit = l ? branch(l.id) : new Set();
   let color = l?.color || colors[db.lists.length % colors.length],
     symbol = l?.icon || 'pin';
   dialog(
     l ? 'Изменить список' : 'Новый список',
     `<label>Название<input name="name" value="${esc(l?.name)}" autofocus required placeholder="Например, Мосты России"></label>
+ <label>Вложить в<select name="parent">${options([['', 'Верхний уровень'], ...listChoices().filter(([id]) => !omit.has(id))], parentId)}</select></label>
+ <label>Уровень «Где были»<select name="level">${options([['', 'По масштабу'], ...geoLevels], l?.level)}</select></label>
  <p>Цвет</p><div class="choice" id="palette">${colors.map((c) => `<button type="button" title="${c}" data-color="${c}" class="${c === color ? 'active' : ''}"><span class="swatch" style="background:${c}"></span></button>`).join('')}</div>
  <p>Значок</p><div class="choice" id="symbols">${symbols.map((k, i) => `<button type="button" data-symbol="${k}" title="${['Мост', 'Камера', 'Звезда', 'Метка', 'Сердце', 'Флаг', 'Папка', 'Карта'][i]}" class="${k === symbol ? 'active' : ''}">${icon(k)}</button>`).join('')}</div>`,
-    ({ name }) => {
+    ({ name, parent, level }) => {
       name = clean(name);
       check(name, 'Укажи название');
       check(
-        !db.lists.some((a) => a.id !== l?.id && a.name.toLowerCase() === name.toLowerCase()),
+        !db.lists.some(
+          (a) => a.id !== l?.id && (a.parent || '') === parent && a.name.toLowerCase() === name.toLowerCase(),
+        ),
         'Такой список уже есть',
       );
-      const item = { id: l?.id || uid(), name, color, icon: symbol };
+      check(!name.includes('›'), 'Символ › разделяет уровни');
+      const item = { parent, level, id: l?.id || uid(), name, color, icon: symbol };
       if (save({ ...db, lists: l ? db.lists.map((a) => (a === l ? item : a)) : [...db.lists, item] })) {
         modal.close();
-        refresh(!l);
-        if (!l) selectList(item.id);
+        for (let a = item; a?.parent; a = listOf(a.parent)) collapsed.delete(a.parent);
+        refresh(true);
+        selectList(item.id);
       }
     },
     l ? 'Сохранить' : 'Создать',
-    l ? delButton : '',
+    l ? delButton + '<button type="button" id="subList">+ Подсписок</button>' : '',
   );
   for (const b of all('.choice button'))
     b.onclick = () => {
@@ -599,8 +705,13 @@ function listEditor(l) {
       if (b.dataset.color) color = b.dataset.color;
       else symbol = b.dataset.symbol;
     };
+  if (l) $('#subList').onclick = () => listEditor(null, l.id);
   if (l)
     $('#del').onclick = () => {
+      if (db.lists.some((a) => a.parent === l.id)) {
+        $('#error').textContent = 'Сначала перенеси вложенные списки.';
+        return;
+      }
       if (db.lists.length === 1) {
         $('#error').textContent = 'Оставь хотя бы один список.';
         return;
@@ -639,6 +750,13 @@ $('#cancelPick').onclick = () => {
   if (p?.name || p?.id) editor(p);
 };
 map.on('click', (e) => {
+  if (collecting && !picking) {
+    const ll = e.latlng.wrap(),
+      kind = $('#drawMode').value;
+    if (kind === 'route') addVertex([+ll.lat.toFixed(6), +ll.lng.toFixed(6)]);
+    if (kind === 'point') editor({ ...blank(), lat: ll.lat.toFixed(6), lng: ll.lng.toFixed(6) });
+    return;
+  }
   if (!picking) {
     const ll = e.latlng.wrap(),
       b = document.createElement('button');
@@ -664,22 +782,19 @@ map.on('contextmenu', (e) => {
 });
 function blank() {
   return {
-    list: (db.lists.find((l) => !hidden.has(l.id)) || db.lists[0]).id,
+    list: collecting
+      ? $('#targetList').value
+      : chosen || (db.lists.find((l) => !hidden.has(l.id)) || db.lists[0]).id,
     group: $('#group').value,
     date: $('#year').value,
   };
 }
 function editor(p) {
   dialog(
-    p.id ? 'Изменить метку' : 'Новая метка',
+    p.path ? (p.id ? 'Изменить маршрут' : 'Новый маршрут') : p.id ? 'Изменить метку' : 'Новая метка',
     `<label>Название<input name="name" value="${esc(p.name)}" autofocus required placeholder="Название места или объекта"></label>
- <label>Список<select name="list">${options(
-   db.lists.map((l) => [l.id, l.name]),
-   p.list,
- )}</select></label>
- <div class="row"><label>Широта<input name="lat" value="${esc(p.lat)}" placeholder="59.9407" required></label>
- <label>Долгота<input name="lng" value="${esc(p.lng)}" placeholder="30.3086" required></label></div>
- <button type="button" id="choose" class="link plain">${icon('pin')}Указать на карте</button>
+ <label>Список<select name="list">${options(listChoices(), p.list)}</select></label>
+ ${p.path ? '<label>Узлы маршрута · широта, долгота<textarea rows="4" name="path" required>' + esc(p.path.map((v) => v.join(', ')).join('\n')) + '</textarea></label>' : '<div class="row"><label>Широта<input name="lat" value="' + esc(p.lat) + '" required></label><label>Долгота<input name="lng" value="' + esc(p.lng) + '" required></label></div><button type="button" id="choose" class="link plain">Указать на карте</button>'}
  <div class="row"><label>Группа<input name="group" list="groups" placeholder="Поездка, проект" value="${esc(p.group)}"></label><label>Год или дата<input name="date" placeholder="2026 или 31.12.2026" value="${esc(showDate(p.date))}"></label></div>
  <datalist id="groups">${unique(db.points.map((a) => a.group).filter(Boolean))
    .map((g) => `<option value="${esc(g)}"></option>`)
@@ -706,7 +821,8 @@ function editor(p) {
       map.closePopup();
       refresh();
       if (!shown.includes(item)) refresh(true);
-      if (view === 'map') focusPoint(item);
+      if (p.draft) clearVertices();
+      if (view === 'map' && !collecting) focusPoint(item);
       toast('Карта изменена. Сохрани файл или набор на GitHub.');
     },
     'Сохранить',
@@ -718,8 +834,9 @@ function editor(p) {
   $('[name=list]').onchange = (e) => {
     if (!picked) statusField.value = plannedList(listOf(e.target.value)?.name) ? 'Нет' : 'Да';
   };
-  $('#choose').onclick = () =>
-    startPick({ ...Object.fromEntries(new FormData(modal.querySelector('form'))), id: p.id });
+  if (!p.path)
+    $('#choose').onclick = () =>
+      startPick({ ...Object.fromEntries(new FormData(modal.querySelector('form'))), id: p.id });
   if (p.id)
     $('#del').onclick = () => {
       if (
@@ -732,7 +849,11 @@ function editor(p) {
     };
 }
 function selectList(id) {
-  hidden = new Set(id === 'all' ? [] : db.lists.map((a) => a.id).filter((k) => k !== id));
+  chosen = id === 'all' ? '' : id;
+  const ids = branch(id);
+  hidden = new Set(chosen ? db.lists.map((l) => l.id).filter((k) => !ids.has(k)) : []);
+  if (chosen) collapsed.delete(chosen);
+  travel.reset();
   refresh();
   if (shown.length && view === 'map') fit(shown);
 }
@@ -756,9 +877,15 @@ document.addEventListener('click', (e) => {
   if ('clear' in d) refresh(true);
   if ('create' in d) $('#add').click();
   if (d.list) selectList(d.list);
+  if (d.fold) {
+    collapsed.has(d.fold) ? collapsed.delete(d.fold) : collapsed.add(d.fold);
+    renderLists();
+  }
   if (d.eye) {
-    if (hidden.has(d.eye)) hidden.delete(d.eye);
-    else hidden.add(d.eye);
+    chosen = '';
+    const ids = [...branch(d.eye)],
+      off = ids.every((id) => hidden.has(id));
+    for (const id of ids) off ? hidden.delete(id) : hidden.add(id);
     refresh();
   }
   if (d.settings) listEditor(listOf(d.settings));
@@ -783,10 +910,13 @@ $('#demo').onclick = () =>
     () => {
       const points = db.points.filter((p) => !p.demo),
         lists = db.lists
-          .filter((l) => !l.demo || points.some((p) => p.list === l.id))
+          .filter((l) => {
+            const ids = branch(l.id);
+            return db.lists.some((a) => !a.demo && ids.has(a.id)) || points.some((p) => ids.has(p.list));
+          })
           .map((l) => ({ ...l, demo: false }));
       if (!lists.length) lists.push({ id: uid(), name: 'Мои места', color: colors[0], icon: 'pin' });
-      if (save({ lists, points })) {
+      if (save({ ...db, lists, points })) {
         modal.close();
         refresh(true);
         if (points.length) fit(points);
@@ -803,7 +933,7 @@ function renderOther() {
       shown
         .map(
           (p) =>
-            `<tr><td><button class="plain link" data-edit="${p.id}">${esc(p.name)}</button></td><td>${esc(listOf(p.list).name)}</td><td>${esc(p.group)}</td><td>${showDate(p.date)}</td><td>${p.lat}</td><td>${p.lng}</td><td>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">Открыть ↗</a>` : ''}</td><td title="${esc(p.note)}">${esc(p.note)}</td><td><button class="plain" data-point="${p.id}">${icon('pin')}На карте</button></td></tr>`,
+            `<tr><td><button class="plain link" data-edit="${p.id}">${esc(p.name)}</button></td><td>${esc(treeNames.get(p.list))}</td><td>${esc(p.group)}</td><td>${showDate(p.date)}</td><td>${p.lat}</td><td>${p.lng}</td><td>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">Открыть ↗</a>` : ''}</td><td title="${esc(p.note)}">${esc(p.note)}</td><td><button class="plain" data-point="${p.id}">${icon('pin')}На карте</button></td></tr>`,
         )
         .join('') +
       '</tbody></table></div>';
@@ -824,7 +954,7 @@ function renderOther() {
         field === 'year' ? b.localeCompare(a) : y - x,
       )) {
         const l = field === 'list' && listOf(key);
-        html += `<button class="bar" data-filter="${field}" data-key="${esc(key)}" ${!key ? 'disabled' : ''}><span>${n}</span>${esc(l?.name || key || 'Не указано')}<i style="background:${l?.color || colors[0]};width:${(100 * n) / shown.length}%"></i></button>`;
+        html += `<button class="bar" data-filter="${field}" data-key="${esc(key)}" ${!key ? 'disabled' : ''}><span>${n}</span>${esc((l && treeNames.get(l.id)) || key || 'Не указано')}<i style="background:${l?.color || colors[0]};width:${(100 * n) / shown.length}%"></i></button>`;
       }
       html += '</section>';
     }
@@ -834,7 +964,13 @@ function renderOther() {
 }
 refresh();
 
-function download(kind, points, lists, title = 'UserDataMap', data = makeExport(kind, points, lists)) {
+function download(
+  kind,
+  points,
+  lists,
+  title = 'UserDataMap',
+  data = makeExport(kind, points, lists, db.travelLevel),
+) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }));
   a.download = title + '.' + kind;
@@ -851,7 +987,16 @@ $('#export').onclick = () => {
       const filtered = scope === 'visible',
         rows = filtered ? shown : db.points;
       check(rows.length || (!filtered && kind === 'json'), 'Нет меток для экспорта');
-      download(kind, rows, filtered ? db.lists.filter((l) => rows.some((p) => p.list === l.id)) : db.lists);
+      download(
+        kind,
+        rows,
+        filtered
+          ? db.lists.filter((l) => {
+              const ids = branch(l.id);
+              return rows.some((p) => ids.has(p.list));
+            })
+          : db.lists,
+      );
       modal.close();
     },
     'Скачать',
@@ -887,13 +1032,14 @@ $('#import').onclick = () => {
  <small>Порядок без заголовков — название, широта, долгота, список, группа, дата, ссылка, заметка, посещено (Да/Нет). Разделитель — точка с запятой, табуляция или запятая.</small>
  <button type="button" class="plain link" id="sample">${icon('down')}Шаблон Excel</button>
  <label>Если список не указан<select id="target">${options(
-   db.lists.map((l) => [l.name, l.name]),
-   listOf(blank().list).name,
+   listChoices().map(([, n]) => [n, n]),
+   treeNames.get(blank().list),
  )}</select></label>
  <p id="preview"></p><div id="examples" class="muted"></div>`,
     () => {
       check(batch, 'Выбери файл или вставь текст');
-      if (!save({ lists: db.lists.concat(batch.lists), points: batch.points.concat(db.points) })) return;
+      if (!save({ ...db, lists: db.lists.concat(batch.lists), points: batch.points.concat(db.points) }))
+        return;
       modal.close();
       drawer(false);
       refresh(true);
@@ -925,10 +1071,10 @@ $('#import').onclick = () => {
       $('#preview').textContent =
         `Новых меток — ${batch.points.length}, списков — ${batch.lists.length}. Повторов — ${batch.duplicates}, ошибок — ${batch.errors.length}.`;
       $('#examples').textContent = batch.points
-        .slice(0, 3)
-        .map((p) => p.name)
+        .slice(0, 100)
+        .map((p) => p.name + ' (' + p.lat + ', ' + p.lng + ')')
         .join(' · ')
-        .slice(0, 150);
+        .slice(0, 6000);
       $('#error').textContent = batch.errors.length
         ? ['Эти строки будут пропущены', ...batch.errors.slice(0, 5)].join('\n')
         : '';
@@ -948,4 +1094,88 @@ $('#import').onclick = () => {
   };
   $('#target').onchange = preview;
   $('#sample').onclick = () => download('xlsx', [], [], 'UserDataMap-template');
+};
+function clearVertices() {
+  vertices = [];
+  guide?.remove();
+  guide = null;
+  updateDrawing();
+}
+function updateDrawing() {
+  const mode = $('#drawMode').value;
+  $('#undoVertex').hidden = $('#doneRoute').hidden = mode !== 'route';
+  $('#doneRoute').disabled = vertices.length < 2;
+  $('#hint').textContent =
+    mode === 'point'
+      ? 'Нажимай на карту для добавления мест'
+      : mode === 'move'
+        ? 'Нажми на существующую метку для переноса'
+        : 'Выбери точки пути · ' + vertices.length;
+}
+function stopDrawing() {
+  collecting = false;
+  clearVertices();
+  $('#collectBody').hidden = true;
+  $('#collectStart').hidden = false;
+}
+function addVertex(v) {
+  vertices.push(v);
+  guide?.remove();
+  guide = L.layerGroup().addTo(map);
+  L.polyline(vertices, { interactive: false, dashArray: '6 5' }).addTo(guide);
+  for (const pt of vertices)
+    L.circleMarker(pt, { radius: 5, interactive: false, fillOpacity: 1 }).addTo(guide);
+  updateDrawing();
+}
+$('#collectStart').onclick = () => {
+  collecting = true;
+  $('#collectBody').hidden = false;
+  $('#collectStart').hidden = true;
+  map.closePopup();
+  updateDrawing();
+};
+$('#child').onclick = () => listEditor(null, $('#targetList').value);
+$('#stopCollect').onclick = () => {
+  if (!vertices.length || confirm('Отменить ввод маршрута?')) stopDrawing();
+};
+$('#drawMode').onchange = (e) => {
+  if (vertices.length && !confirm('Отменить ввод маршрута?')) {
+    e.target.value = 'route';
+    return;
+  }
+  clearVertices();
+  if (e.target.value === 'move') {
+    $('[data-mode=pins]').click();
+    const target = $('#targetList').value;
+    refresh(true);
+    $('#targetList').value = target;
+  }
+};
+$('#undoVertex').onclick = () => {
+  vertices.pop();
+  const last = vertices.pop();
+  if (last) addVertex(last);
+  else clearVertices();
+};
+$('#doneRoute').onclick = () => editor({ ...blank(), path: vertices, draft: true });
+$('#story').onclick = () => {
+  const prompt =
+    'Преобразуй мой рассказ в JSON-массив для UserDataMap. Верни только JSON. У каждого места name, list (путь через ›, например Путешествия › Италия › Ломбардия › Милан), lat, lng в десятичных градусах, date (ГГГГ или ГГГГ-ММ-ДД либо пусто), group, note, visit (Да или Нет для планов). Для явно описанных маршрутов используй отдельные объекты с path из пар [широта, долгота] в порядке остановок. Не придумывай посещения, даты или точные координаты. Отметь приближения в note. Для неоднозначных мест оставь координаты пустыми и задай уточняющие вопросы отдельно. Мой рассказ — ';
+  dialog(
+    'Из рассказа о поездке',
+    '<p>Скопируй задание в ChatGPT и допиши рассказ. Проверь предложенные места и маршруты. Вставь ответ в окно импорта.</p><textarea id="taskText" rows="6" readonly>' +
+      esc(prompt) +
+      '</textarea><button type="button" id="copyTask">Скопировать задание</button>',
+    () => $('#import').click(),
+    'Вставить ответ',
+  );
+  $('#copyTask').onclick = async () => {
+    $('#taskText').select();
+    try {
+      await navigator.clipboard.writeText(prompt);
+      $('#copyTask').textContent = 'Скопировано';
+    } catch {
+      document.execCommand('copy');
+    }
+  };
 };

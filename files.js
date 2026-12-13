@@ -26,6 +26,8 @@ function replaceMap(next, name, format = 'csv') {
   modal.close();
   map.closePopup();
   db = next;
+  resetTree();
+  travel.reset();
   documentName = name;
   targetFile = null;
   storedVersion = null;
@@ -43,35 +45,48 @@ function asMap(input) {
     'Карта не заменена. Для частичной загрузки используй импорт.\n' + errors.slice(0, 4).join('\n'),
   );
   check(lists.length, 'Нет списков и меток для открытия');
-  return { points, lists };
+  return { points, lists, travelLevel: knownLevel(input.travelLevel, viewLevels) || undefined };
 }
 // Additional columns preserve list styles and empty lists. Regular CSV export stays tabular.
 const styleColumns = ['Тип записи', 'Цвет', 'Значок', 'Порядок списка'];
-function fileCSV({ points, lists }) {
-  const index = new Map(lists.map((l, i) => [l.id, [l, i]])),
+function fileCSV({ points, lists, travelLevel }) {
+  const paths = listPaths(lists),
+    index = new Map(lists.map((l, i) => [l.id, [l, i]])),
     used = new Set();
+  function line(l, i, p) {
+    return [
+      ...tabular(p || {}, paths.get(l.id)),
+      p ? (p.path ? 'Маршрут' : 'Метка') : 'Список',
+      l.color,
+      l.icon,
+      i,
+      l.level || '',
+      travelLevel || '',
+    ];
+  }
   const data = points.map((p) => {
     const [l, i] = index.get(p.list);
     used.add(l.id);
-    return [...fields.map((k) => (k === 'list' ? l.name : p[k])), 'Метка', l.color, l.icon, i];
+    return line(l, i, p);
   });
   lists.forEach((l, i) => {
-    if (!used.has(l.id)) data.push(['', '', '', l.name, '', '', '', '', '', 'Список', l.color, l.icon, i]);
+    if (!used.has(l.id)) data.push(line(l, i));
   });
   const cell = (v) =>
     typeof v === 'number' ? v : '"' + v.replace(/^[=+@'-]/, "'$&").replace(/"/g, '""') + '"';
   return (
-    '\uFEFF' + [[...labels, ...styleColumns], ...data].map((line) => line.map(cell).join(';')).join('\r\n')
+    '\uFEFF' +
+    [[...labels, ...styleColumns, 'Уровень списка', 'Уровень карты'], ...data]
+      .map((line) => line.map(cell).join(';'))
+      .join('\r\n')
   );
 }
 function decodeTable(text) {
   const cells = csvRows(text);
-  const old = labels.slice(0, -1);
-  if ([...old, ...styleColumns].every((label, i) => cells[0]?.[i] === label)) {
-    cells.forEach((row, i) => row.splice(8, 0, i ? '' : 'Посещено'));
-  }
-  if (![...labels, ...styleColumns].every((label, i) => cells[0]?.[i] === label))
-    return { rows: records(cells) };
+  const size = [8, 9, 10].find((n) =>
+    [...labels.slice(0, n), ...styleColumns].every((label, i) => cells[0]?.[i] === label),
+  );
+  if (!size) return { rows: records(cells) };
   const lists = new Map(),
     rows = [];
   for (const [i, row] of cells.entries()) {
@@ -79,11 +94,21 @@ function decodeTable(text) {
     const values = row.map((v) => v.replace(/^'(?=[=+@'-])/, ''));
     const name = clean(values[3]);
     if (name && !lists.has(name))
-      lists.set(name, { name, color: values[10], icon: values[11], order: +values[12] });
-    if (values[9] === 'Список' && name && !values[0] && !values[1] && !values[2]) continue;
-    rows.push({ ...Object.fromEntries(fields.map((k, j) => [k, values[j]])), line: i + 1 });
+      lists.set(name, {
+        name,
+        color: values[size + 1],
+        icon: values[size + 2],
+        order: +values[size + 3],
+        level: values[size + 4],
+      });
+    if (values[size] === 'Список' && name && !values[0] && !values[1] && !values[2]) continue;
+    rows.push({ ...Object.fromEntries(fields.slice(0, size).map((k, j) => [k, values[j]])), line: i + 1 });
   }
-  return { rows, lists: [...lists.values()].sort((a, b) => a.order - b.order) };
+  return {
+    rows,
+    lists: [...lists.values()].sort((a, b) => a.order - b.order),
+    travelLevel: cells[1]?.[size + 5],
+  };
 }
 const menu = $('#fileMenu');
 $('#files').onclick = () => {
@@ -161,7 +186,7 @@ function saveDialog(asNew) {
     $('#copyFile').onclick = () => writeDocument($('[name=format]')?.value || defaultFormat, null, false);
 }
 async function writeDocument(kind, handle, picker) {
-  const data = kind === 'csv' ? fileCSV(db) : makeExport('json', db.points, db.lists);
+  const data = kind === 'csv' ? fileCSV(db) : makeExport('json', db.points, db.lists, db.travelLevel);
   const stem = documentName.includes('.')
     ? documentName.replace(/\.[^./]+$/, '').replace(/[\\/:*?"<>|]/g, '-')
     : 'UserDataMap';

@@ -44,7 +44,8 @@
       <button id="new" data-i="plus">Новая карта</button>
       <button id="saveAs" data-i="disk">Сохранить как…</button>
       <hr />
-      <button id="import" data-i="up" title="Импорт">Импорт меток</button>
+      <button id="story" data-i="map">Из рассказа · ChatGPT</button
+      ><button id="import" data-i="up" title="Импорт">Импорт меток</button>
       <button id="export" data-i="down" title="Экспорт">Экспорт данных</button>
     </div>
     <input id="openFile" type="file" accept=".csv,.json,.geojson,.xlsx,.xls,.txt,.tsv" hidden />
@@ -98,6 +99,24 @@
           </button>
         </div>
         <div class="float pane" id="layerMenu" hidden></div>
+        <div id="collect" class="float">
+          <button id="collectStart" data-i="folder">Составить список</button>
+          <div id="collectBody" hidden>
+            <div class="line">
+              <select id="targetList" aria-label="Активный список"></select
+              ><button id="child" title="Создать список">+</button
+              ><button id="stopCollect" title="Закрыть">×</button>
+            </div>
+            <div class="line">
+              <select id="drawMode">
+                <option value="point">Места</option>
+                <option value="route">Маршрут</option>
+                <option value="move">Перенос меток</option></select
+              ><button id="undoVertex">Назад</button><button id="doneRoute">Готово</button>
+            </div>
+            <small id="hint"></small>
+          </div>
+        </div>
         <div class="tools">
           <div class="float">
             <button id="fit" data-i="fit" title="Показать все выбранные метки"></button>
@@ -120,7 +139,8 @@
             <small id="tripSummary" aria-live="polite">Загрузка границ…</small>
           </div>
           <div class="travelActions">
-            <button id="tripFind" data-i="search" title="Найти город">Найти город</button
+            <button id="levelSettings" data-i="layers" title="Уровень отображения"></button
+            ><button id="tripFind" data-i="search" title="Найти город">Найти город</button
             ><button id="tripImage" data-i="down" title="Сохранить карту в JPG">JPG</button>
           </div>
         </div>

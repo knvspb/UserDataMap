@@ -229,18 +229,80 @@ const travel = (() => {
   }
   const current = () => counts[level];
   const title = (s) => s.name || 'Зона у «' + (current().get(s)?.[0].name || 'метки') + '»';
-  function groupVisits(points) {
-    const counts = Object.fromEntries(keys.map((k) => [k, new Map()]));
-    for (const p of points) {
-      const areas = locate(p);
-      for (const k of keys) {
-        const s = k === 'hex' ? hexAt(p.lng, p.lat, p) : areas[k];
-        if (!s) continue;
-        if (!counts[k].has(s)) counts[k].set(s, []);
-        counts[k].get(s).push(p);
+  let manual = '',
+    pendingFit = false;
+  function reset() {
+    manual = '';
+    selected = null;
+    pendingFit = true;
+  }
+  function preferred() {
+    const pref = db.travelLevel || 'lists';
+    if (manual) return manual;
+    if (pref === 'lists' && listOf(chosen)?.level) return listOf(chosen).level;
+    if (keys.includes(pref)) return pref;
+    return world.getZoom() < 2 ? 'countries' : world.getZoom() < 5 ? 'regions' : 'cities';
+  }
+  $('#levelSettings').onclick = () =>
+    dialog(
+      'Уровень отображения',
+      '<label>Где были<select name="travelLevel">' +
+        options(viewLevels, db.travelLevel || 'lists') +
+        '</select></label><p>В режиме «По списку и масштабу» приоритет имеет уровень выбранной папки. При увеличении масштаба страны сменяются регионами, затем городами. Кнопки над картой временно меняют уровень.</p>',
+      ({ travelLevel }) => {
+        save({ ...db, travelLevel });
+        manual = '';
+        selected = null;
+        modal.close();
+        render();
+      },
+    );
+  const stops = new WeakMap();
+  function nodes(p) {
+    if (!p.path) return [p];
+    if (!stops.has(p))
+      stops.set(
+        p,
+        p.path.map(([lat, lng]) => ({ ...p, lat, lng })),
+      );
+    return stops.get(p);
+  }
+  function groupVisits(points, clip) {
+    const groups = Object.fromEntries(keys.map((k) => [k, new Map()]));
+    for (const obj of points) {
+      const seen = new Set();
+      for (const p of nodes(obj)) {
+        if (clip && !clip.contains(coords(p))) continue;
+        const areas = locate(p);
+        for (const k of keys) {
+          const s = k === 'hex' ? hexAt(p.lng, p.lat, p) : areas[k];
+          if (!s || seen.has(s)) continue;
+          seen.add(s);
+          if (!groups[k].has(s)) groups[k].set(s, []);
+          groups[k].get(s).push(p);
+        }
       }
     }
-    return counts;
+    return groups;
+  }
+  function drawPaths(ctx, project, points, color) {
+    ctx.save();
+    ctx.lineWidth = 3;
+    ctx.lineJoin = 'round';
+    for (const p of points)
+      if (p.path) {
+        ctx.strokeStyle = color || listOf(p.list).color;
+        ctx.beginPath();
+        for (const [y, x] of p.path) ctx.lineTo(...project(x, y));
+        ctx.stroke();
+        for (const [y, x] of [p.path[0], p.path.at(-1)]) {
+          ctx.beginPath();
+          ctx.arc(...project(x, y), 4, 0, Math.PI * 2);
+          ctx.fillStyle = ctx.strokeStyle;
+          ctx.fill();
+        }
+      }
+    ctx.restore();
   }
   function regroup() {
     active = shown.filter((p) => p.visit !== 'Нет');
@@ -317,7 +379,7 @@ const travel = (() => {
               '</b></button>',
           )
           .join('');
-    const lost = level === 'hex' ? [] : active.filter((p) => !locate(p)[level]);
+    const lost = level === 'hex' ? [] : active.filter((p) => nodes(p).some((n) => !locate(n)[level]));
     $('#tripNote').innerHTML =
       (level === 'cities'
         ? custom
@@ -463,6 +525,7 @@ const travel = (() => {
         ctx.lineWidth = 1.5;
         ctx.stroke();
       }
+    drawPaths(ctx, (x, y) => [X + x * k, Y - y * k], active);
     if (selected) {
       ctx.fillStyle = '#fff';
       ctx.strokeStyle = '#174460';
@@ -526,6 +589,12 @@ const travel = (() => {
         .setContent(esc(title(s)) + (count ? ' · ' + count : ''))
         .addTo(world);
     });
+    world.on('zoomend', () => {
+      if (atlas && view === 'travel' && !selected && level !== preferred()) {
+        level = preferred();
+        regroup();
+      }
+    });
     world.on('mouseout', () => tip.remove());
     world.on('click', (e) => {
       if (!atlas || !counts[level]) return;
@@ -578,12 +647,25 @@ const travel = (() => {
         return;
       }
     }
-    if (view === 'travel') regroup();
+    if (view === 'travel') {
+      if (pendingFit) {
+        pendingFit = false;
+        if (chosen && shown.length)
+          world.fitBounds(L.latLngBounds(shown.flatMap((p) => p.path || [coords(p)])), {
+            animate: false,
+            padding: [45, 45],
+            maxZoom: 6,
+          });
+        else home();
+      }
+      if (!selected) level = preferred();
+      regroup();
+    }
   }
   all('[data-level]').forEach(
     (b) =>
       (b.onclick = () => {
-        level = b.dataset.level;
+        manual = level = b.dataset.level;
         if (!atlas) {
           for (const tab of all('[data-level]')) tab.classList.toggle('active', tab === b);
           return;
@@ -701,10 +783,10 @@ const travel = (() => {
   };
   $('#tripImage').onclick = () => {
     if (!atlas || !active.length) return toast('Нет посещённых мест для сохранения');
-    const screen = active.filter((p) => world.getBounds().contains(coords(p)));
+    const screen = active.filter((p) => nodes(p).some((n) => world.getBounds().contains(coords(n))));
     const datasets = {
       world: { points: active, areas: counts },
-      screen: { points: screen, areas: groupVisits(screen) },
+      screen: { points: screen, areas: groupVisits(screen, world.getBounds()) },
     };
     function defaults(local) {
       const points = local ? screen : active;
@@ -937,6 +1019,7 @@ const travel = (() => {
         ctx.stroke();
       }
     }
+    drawPaths(ctx, project, points, night ? '#ff8b67' : '#c94938');
     if ($('#drawPlaces').checked) {
       ctx.fillStyle = night ? '#fff9e8' : '#fff';
       ctx.strokeStyle = '#132e49';
@@ -979,5 +1062,5 @@ const travel = (() => {
       'right',
     );
   }
-  return { render };
+  return { render, reset };
 })();
